@@ -319,6 +319,15 @@
           <pre class="text-[11px] bg-black/60 p-2 rounded overflow-x-auto text-slate-300 font-mono">${escapeHtml(ev.excerpt)}</pre>
         </div>
       `).join('') || '<p class="text-xs text-slate-500">Tidak ada potongan error kritis.</p>';
+      const artifacts = d.diagnostic_artifacts || {};
+      const artifactsHtml = ['SDR', 'SDL', 'SEL'].map(name => {
+        const paths = artifacts[name] || [];
+        const status = paths.length ? 'Ditemukan' : 'Tidak ditemukan';
+        const files = paths.length
+          ? `<div class="mt-1 text-slate-400 font-mono break-all">${paths.map(escapeHtml).join('<br>')}</div>`
+          : '';
+        return `<div class="text-xs"><span class="font-semibold text-slate-200">${name}:</span> <span class="${paths.length ? 'text-emerald-400' : 'text-slate-500'}">${status}</span>${files}</div>`;
+      }).join('');
 
       const stepsHtml = (d.l1_verification_steps || []).map(s => `
         <li class="flex items-start gap-2 text-xs text-slate-300">
@@ -351,6 +360,11 @@
             <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">Dugaan Root Cause</h4>
             <p class="text-sm text-slate-200 leading-relaxed">${escapeHtml(d.root_cause_hypothesis)}</p>
           </div>
+        </div>
+
+        <div class="mt-4 p-3.5 rounded-lg bg-slate-950 border border-slate-800">
+          <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Keberadaan File SDR / SDL / SEL</h4>
+          <div class="space-y-2">${artifactsHtml}</div>
         </div>
 
         <div class="mt-4">

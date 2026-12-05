@@ -1,0 +1,57 @@
+name: Batch Analyze GB200 Log Archives
+
+on:
+  push:
+    paths:
+      - "incoming/**/*.tar.gz"
+  workflow_dispatch:
+    inputs:
+      target_dir:
+        description: "Folder arsip .tar.gz yang akan dianalisis"
+        required: true
+        default: "incoming"
+
+jobs:
+  analyze-batch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Detect changed .tar.gz files on push
+        id: changed
+        if: github.event_name == 'push'
+        run: |
+          FILES=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- 'incoming/**/*.tar.gz' | tr '\n' ' ')
+          echo "files=$FILES" >> "$GITHUB_OUTPUT"
+
+      - name: Run GB200 AI Log Analyzer on archives
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CHANGED_FILES: ${{ steps.changed.outputs.files }}
+          TARGET_DIR: ${{ github.event.inputs.target_dir || 'incoming' }}
+        run: |
+          if [ -n "$CHANGED_FILES" ]; then
+            python -m src.main --archives $CHANGED_FILES --out-dir outputs/
+          else
+            python -m src.main --input-dir "$TARGET_DIR" --out-dir outputs/
+          fi
+
+      - name: Upload triage reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: gb200-batch-triage-reports
+          path: outputs/
+          if-no-files-found: warn

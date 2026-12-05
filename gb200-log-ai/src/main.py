@@ -45,14 +45,15 @@ def process_single_archive(
     report_dir.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="gb200_extract_") as tmp_dir:
-        extracted = extract_archive(archive_path, Path(tmp_dir))
-        snippets = extract_anomaly_snippets(extracted, redact=not no_redact)
+        extraction = extract_archive(archive_path, Path(tmp_dir))
+        snippets = extract_anomaly_snippets(extraction.log_files, redact=not no_redact)
         report = analyze_with_ai(
             archive_name=archive_path.name,
-            total_files=len(extracted),
+            total_files=len(extraction.log_files),
             snippets=snippets,
             model_name=model_name,
         )
+        report.diagnostic_artifacts = extraction.diagnostic_artifacts
 
     (report_dir / "report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
     (report_dir / "report.md").write_text(render_markdown(report), encoding="utf-8")

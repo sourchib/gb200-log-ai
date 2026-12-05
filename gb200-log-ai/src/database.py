@@ -23,6 +23,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS diagnoses (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 archive_name TEXT NOT NULL,
+                diagnostic_artifacts_json TEXT NOT NULL DEFAULT '{}',
                 rack_node TEXT DEFAULT '',
                 severity TEXT NOT NULL,
                 primary_subsystem TEXT NOT NULL,
@@ -58,6 +59,13 @@ def init_db() -> None:
             );
             """
         )
+        diagnosis_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(diagnoses)")
+        }
+        if "diagnostic_artifacts_json" not in diagnosis_columns:
+            conn.execute(
+                "ALTER TABLE diagnoses ADD COLUMN diagnostic_artifacts_json TEXT NOT NULL DEFAULT '{}'"
+            )
         cur = conn.execute("SELECT COUNT(*) AS c FROM forum_threads")
         if cur.fetchone()["c"] == 0:
             now = datetime.now(timezone.utc).isoformat()
@@ -99,14 +107,15 @@ def save_diagnosis(report_dict: dict[str, Any], rack_node: str = "") -> int:
         cur = conn.execute(
             """
             INSERT INTO diagnoses (
-                archive_name, rack_node, severity, primary_subsystem,
+                archive_name, diagnostic_artifacts_json, rack_node, severity, primary_subsystem,
                 executive_summary, root_cause_hypothesis,
                 affected_components_json, evidences_json, l1_steps_json,
                 l2_notes, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 report_dict["archive_name"],
+                json.dumps(report_dict.get("diagnostic_artifacts", {}), ensure_ascii=False),
                 rack_node,
                 report_dict["severity"],
                 report_dict["primary_subsystem"],
@@ -132,6 +141,7 @@ def list_diagnoses(limit: int = 50) -> list[dict[str, Any]]:
     for r in rows:
         item = dict(r)
         item["affected_components"] = json.loads(item.pop("affected_components_json"))
+        item["diagnostic_artifacts"] = json.loads(item.pop("diagnostic_artifacts_json", "{}"))
         item["evidences"] = json.loads(item.pop("evidences_json"))
         item["l1_verification_steps"] = json.loads(item.pop("l1_steps_json"))
         result.append(item)
@@ -146,6 +156,7 @@ def get_diagnosis(diag_id: int) -> dict[str, Any] | None:
         return None
     item = dict(r)
     item["affected_components"] = json.loads(item.pop("affected_components_json"))
+    item["diagnostic_artifacts"] = json.loads(item.pop("diagnostic_artifacts_json", "{}"))
     item["evidences"] = json.loads(item.pop("evidences_json"))
     item["l1_verification_steps"] = json.loads(item.pop("l1_steps_json"))
     return item

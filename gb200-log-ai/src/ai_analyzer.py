@@ -21,6 +21,10 @@ class LogEvidence(BaseModel):
 
 class TriageReport(BaseModel):
     archive_name: str
+    diagnostic_artifacts: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description="Daftar file SDR, SDL, dan SEL yang ditemukan di dalam arsip",
+    )
     severity: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
     primary_subsystem: Literal[
         "GPU_COMPUTE",
@@ -189,6 +193,16 @@ def render_markdown(report: TriageReport) -> str:
         f"- **Subsistem Utama:** `{report.primary_subsystem}`",
         f"- **Komponen Terdampak:** {', '.join(report.affected_components) if report.affected_components else '-'}",
         "",
+        "## Keberadaan File SDR / SDL / SEL",
+    ]
+
+    for artifact, paths in report.diagnostic_artifacts.items():
+        status = "Ditemukan" if paths else "Tidak ditemukan"
+        detail = f": {', '.join(f'`{path}`' for path in paths)}" if paths else ""
+        lines.append(f"- **{artifact}:** {status}{detail}")
+
+    lines.extend([
+        "",
         "## Ringkasan Eksekutif",
         report.executive_summary,
         "",
@@ -196,7 +210,7 @@ def render_markdown(report: TriageReport) -> str:
         report.root_cause_hypothesis,
         "",
         "## Bukti Log Spesifik",
-    ]
+    ])
 
     if report.evidences:
         for idx, ev in enumerate(report.evidences, start=1):

@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Literal
+
+from google import genai
+from google.genai import types
+from pydantic import BaseModel, Field
+
+from src.prefilter import LogSnippet
+
+
+class LogEvidence(BaseModel):
+    source_file: str = Field(description="Path relatif file log di dalam arsip tar.gz")
+    line_range: str = Field(description="Rentang baris atau timestamp log")
+    excerpt: str = Field(description="Kutipan singkat baris log paling relevan")
+    interpretation: str = Field(description="Penjelasan teknis arti baris log ini")
+
+
+class TriageReport(BaseModel):
+    archive_name: str
+    severity: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+    primary_subsystem: Literal[
+        "GPU_COMPUTE",
+        "NVLINK_FABRIC",
+        "GRACE_HOST_OS",
+        "BMC_POWER_THERMAL",
+        "HEALTHY_OR_INCONCLUSIVE",
+    ]
+    executive_summary: str = Field(description="Ringkasan eksekutif kondisi node/rak GB200")
+    root_cause_hypothesis: str = Field(description="Dugaan akar masalah utama berdasarkan bukti log")
+    affected_components: list[str] = Field(description="Daftar komponen terdampak (mis. GPU0, NVLink3, BMC, PSU)")
+    evidences: list[LogEvidence] = Field(description="Daftar bukti log spesifik")
+    l1_verification_steps: list[str] = Field(description="Checklist verifikasi cepat untuk L1 On-Site Engineer")
+    l2_escalation_notes: str = Field(description="Catatan dan data tambahan yang perlu dilampirkan jika eskalasi ke L2")
+
+
+def load_system_prompt(prompt_path: Path) -> str:
+    if prompt_path.exists():
+        return prompt_path.read_text(encoding="utf-8")
+    return "Analisis log diagnostik NVIDIA GB200 dan keluarkan hasil triase terstruktur."
+
+
+def build_context_payload(archive_name: str, total_files: int, snippets: list[LogSnippet]) -> str:
+    if not snippets:
+        return (
+            f"Arsip: {archive_name}\n"
+            f"Total file log dipindai: {total_files}\n"
+            "Tidak ditemukan pola error/anomali signifikan oleh pre-filter deterministik."
+        )
+
+    parts = [
+        f"Arsip: {archive_name}",
+        f"Total file log dipindai: {total_files}",
+        f"Total segmen anomali terpilih: {len(snippets)}",
+        "=" * 60,
+    ]
+    for i, snip in enumerate(snippets, start=1):
+        parts.append(
+            f"[Segmen #{i}] File: {snip.source_file} (baris {snip.start_line}-{snip.end_line}) | "
+            f"Skor: {snip.score} | Sinyal: {', '.join(snip.matched_signals)}\n"
+            f"{snip.content}\n"
+            + "-" * 60
+        )
+    return "\n".join(parts)
+
+
+def infer_subsystem_offline(signals: list[str]) -> str:
+    joined = " ".join(signals).lower()
+    if any(k in joined for k in ("xid", "ecc", "fallen off", "dbe")):
+        return "GPU_COMPUTE"
+    if any(k in joined for k in ("nvlink", "nvswitch", "pcie", "aer")):
+        return "NVLINK_FABRIC"
+    if any(k in joined for k in ("thermal", "overtemp", "coolant", "leak")):
+        return "BMC_POWER_THERMAL"
+    if any(k in joined for k in ("kernel", "oom", "lockup")):
+        return "GRACE_HOST_OS"
+    return "HEALTHY_OR_INCONCLUSIVE"
+
+
+def analyze_with_ai(
+    archive_name: str,
+    total_files: int,
+    snippets: list[LogSnippet],
+    prompt_path: Path = Path("prompts/gb200_triage.md"),
+    model_name: str | None = None,
+) -> TriageReport:
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        top_signals = sorted({sig for s in snippets for sig in s.matched_signals})
+        subsystem = infer_subsystem_offline(top_signals) if snippets else "HEALTHY_OR_INCONCLUSIVE"
+        return TriageReport(
+            archive_name=archive_name,
+            severity="HIGH" if snippets else "INFO",
+            primary_subsystem=subsystem,
+            executive_summary=(
+                f"Mode Pre-Filter Lokal (GEMINI_API_KEY belum diset): ditemukan {len(snippets)} segmen anomali pada {archive_name}."
+                if snippets
+                else f"Tidak ditemukan anomali signifikan pada {archive_name}."
+            ),
+            root_cause_hypothesis=(
+                f"Indikasi awal mengarah ke subsistem {subsystem} berdasarkan sinyal: {', '.join(top_signals)}."
+                if snippets
+                else "Log tampak normal berdasarkan pola deteksi standar."
+            ),
+            affected_components=top_signals[:5] if top_signals else ["None"],
+            evidences=[
+                LogEvidence(
+                    source_file=s.source_file,
+                    line_range=f"{s.start_line}-{s.end_line}",
+                    excerpt=s.content[:400],
+                    interpretation=f"Terdeteksi pola kritis dengan skor {s.score}: {', '.join(s.matched_signals)}",
+                )
+                for s in snippets[:6]
+            ],
+            l1_verification_steps=[
+                "Verifikasi status fisik & LED indikator pada compute tray / switch tray terkait.",
+                "Periksa telemetry suhu coolant, flow rate, dan status link NVLink/PCIe.",
+                "Set GEMINI_API_KEY jika ingin analisis korelasi AI mendalam otomatis.",
+            ],
+            l2_escalation_notes="Lampirkan arsip .tar.gz asli, serial number tray, dan hasil pemeriksaan fisik L1.",
+        )
+
+    chosen_model = model_name or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    system_instruction = load_system_prompt(prompt_path)
+    user_payload = build_context_payload(archive_name, total_files, snippets)
+
+    try:
+        client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(api_version="v1beta"),
+        )
+        response = client.models.generate_content(
+            model=chosen_model,
+            contents=user_payload,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                response_schema=TriageReport,
+                temperature=0.1,
+            ),
+        )
+        data = json.loads(response.text)
+        data["archive_name"] = archive_name
+        return TriageReport.model_validate(data)
+    except Exception as exc:
+        top_signals = sorted({sig for s in snippets for sig in s.matched_signals})
+        subsystem = infer_subsystem_offline(top_signals) if snippets else "HEALTHY_OR_INCONCLUSIVE"
+        return TriageReport(
+            archive_name=archive_name,
+            severity="HIGH" if snippets else "INFO",
+            primary_subsystem=subsystem,
+            executive_summary=(
+                f"Fallback Pre-Filter (Error Gemini API: {exc}). Ditemukan {len(snippets)} segmen anomali pada {archive_name}."
+                if snippets
+                else f"Fallback Pre-Filter (Error Gemini API: {exc}). Tidak ditemukan anomali signifikan pada {archive_name}."
+            ),
+            root_cause_hypothesis=(
+                f"Indikasi awal mengarah ke subsistem {subsystem} berdasarkan sinyal: {', '.join(top_signals)}."
+                if snippets
+                else "Log tampak normal berdasarkan pola deteksi standar."
+            ),
+            affected_components=top_signals[:5] if top_signals else ["None"],
+            evidences=[
+                LogEvidence(
+                    source_file=s.source_file,
+                    line_range=f"{s.start_line}-{s.end_line}",
+                    excerpt=s.content[:400],
+                    interpretation=f"Terdeteksi pola kritis dengan skor {s.score}: {', '.join(s.matched_signals)}",
+                )
+                for s in snippets[:6]
+            ],
+            l1_verification_steps=[
+                "Verifikasi status fisik & LED indikator pada compute tray / switch tray terkait.",
+                "Periksa telemetry suhu coolant, flow rate, dan status link NVLink/PCIe.",
+                "Pastikan GEMINI_API_KEY valid dan memiliki akses model Gemini.",
+            ],
+            l2_escalation_notes="Lampirkan arsip .tar.gz asli, serial number tray, dan hasil pemeriksaan fisik L1.",
+        )
+
+
+def render_markdown(report: TriageReport) -> str:
+    lines = [
+        f"# Laporan Triase Log GB200: `{report.archive_name}`",
+        "",
+        f"- **Severity:** `{report.severity}`",
+        f"- **Subsistem Utama:** `{report.primary_subsystem}`",
+        f"- **Komponen Terdampak:** {', '.join(report.affected_components) if report.affected_components else '-'}",
+        "",
+        "## Ringkasan Eksekutif",
+        report.executive_summary,
+        "",
+        "## Dugaan Root Cause",
+        report.root_cause_hypothesis,
+        "",
+        "## Bukti Log Spesifik",
+    ]
+
+    if report.evidences:
+        for idx, ev in enumerate(report.evidences, start=1):
+            lines.extend([
+                f"### {idx}. `{ev.source_file}` (Baris/Waktu: `{ev.line_range}`)",
+                f"- **Interpretasi:** {ev.interpretation}",
+                "```text",
+                ev.excerpt,
+                "```",
+                "",
+            ])
+    else:
+        lines.extend(["Tidak ada bukti log anomali signifikan yang tercatat.", ""])
+
+    lines.extend(["## Checklist Verifikasi L1 On-Site"])
+    for step in report.l1_verification_steps:
+        lines.append(f"- [ ] {step}")
+
+    lines.extend([
+        "",
+        "## Catatan Eskalasi L2",
+        report.l2_escalation_notes,
+        "",
+    ])
+    return "\n".join(lines)
