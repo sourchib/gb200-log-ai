@@ -11,6 +11,7 @@ Opsional digunakan untuk korelasi bukti dan analisis yang lebih mendalam.
 
 - Ekstraksi aman arsip `.tar.gz`
 - Deteksi anomali pada log GPU, NVLink, host OS, BMC, daya, dan thermal
+- Inventaris keberadaan file SDR, SDL, dan SEL di arsip diagnostik
 - Redaksi IP dan MAC secara default
 - Analisis AI terstruktur menggunakan Gemini
 - Fallback analisis lokal bila API key belum tersedia atau terjadi error API
@@ -41,6 +42,34 @@ Opsional digunakan untuk korelasi bukti dan analisis yang lebih mendalam.
 - Python 3.11 atau lebih baru
 - `pip`
 - Gemini API key hanya diperlukan untuk analisis AI
+
+## Pengaturan di macOS (MacBox OS)
+
+Instal Homebrew dan Python jika belum tersedia:
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+brew install python@3.13
+```
+
+Masuk ke direktori proyek, buat virtual environment, lalu instal dependensi:
+
+```bash
+cd gb200-log-ai
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip3 install -r requirements.txt
+```
+
+Mulai web app dengan:
+
+```bash
+source .venv/bin/activate
+uvicorn src.web_app:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Buka `http://localhost:8000` di browser macOS.
 
 ## Instalasi
 
