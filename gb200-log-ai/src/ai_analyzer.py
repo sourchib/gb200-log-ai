@@ -75,13 +75,46 @@ def infer_subsystem_offline(signals: list[str]) -> str:
     joined = " ".join(signals).lower()
     if any(k in joined for k in ("xid", "ecc", "fallen off", "dbe")):
         return "GPU_COMPUTE"
-    if any(k in joined for k in ("nvlink", "nvswitch", "pcie", "aer")):
+    if any(k in joined for k in ("nvlink", "nvswitch", "pcie", "aer", "link down", "link flap", "link status", "port status")):
         return "NVLINK_FABRIC"
-    if any(k in joined for k in ("thermal", "overtemp", "coolant", "leak")):
+    if any(k in joined for k in ("thermal", "overtemp", "coolant", "leak", "fan", "12v", "voltage", "psu", "power rail")):
         return "BMC_POWER_THERMAL"
     if any(k in joined for k in ("kernel", "oom", "lockup")):
         return "GRACE_HOST_OS"
     return "HEALTHY_OR_INCONCLUSIVE"
+
+
+def offline_l1_steps(subsystem: str) -> list[str]:
+    steps_by_subsystem = {
+        "GPU_COMPUTE": [
+            "Periksa inventory GPU, SEL/SDR, dan sensor power/thermal di BMC; catat GPU yang hilang, Xid, dan timestamp.",
+            "Jika sesuai prosedur maintenance, lakukan graceful shutdown lalu cold power cycle melalui BMC/IPMI; verifikasi seluruh 4 GPU muncul kembali dan sensor normal.",
+            "Jika masalah berlanjut, boot Live USB diagnostik dan cek lspci, nvidia-smi, dmesg untuk Xid, serta dcgmi discovery -l dan dcgmi diag -r 1 atau -r 2.",
+            "Jika GPU tetap hilang atau gagal diagnostik, kumpulkan nvdebug sebelum intervensi fisik dan eskalasi ke OEM.",
+        ],
+        "NVLINK_FABRIC": [
+            "Catat port/komponen terdampak, status LED dan LinkUp dari BMC/Redfish atau switch, serta speed dan error/FEC counter.",
+            "Jika disetujui prosedur operasi, bersihkan ferrule dengan fiber cleaner yang disetujui lalu reseat transceiver dan kabel; verifikasi LinkUp.",
+            "Isolasi dengan transceiver dan kabel known-good yang cocok satu per satu; catat apakah fault mengikuti komponen atau tetap di port.",
+            "Jika belum pulih, pada Live USB diagnostik cek lspci, mst status, ibdev2netdev, dan mlxlink -d <mst_dev>; eskalasi jika LinkUp/FEC tetap bermasalah.",
+        ],
+        "BMC_POWER_THERMAL": [
+            "Korelasikan waktu SEL dengan SDR/One-key Log; catat RPM setiap fan, SYS0_12V/SYS1_12V, status Power Shelf, suhu PDB, dan event UV/THERM.",
+            "Jika fan rendah/mati, tentukan apakah rail 12V abnormal: rail rendah mengarah ke jalur power/busbar, rail normal mengarah ke fan module.",
+            "Jika rail CT rendah, periksa Power Shelf; bila semua rectifier sehat dan 48V nominal, drain workload, power-off, lalu reseat CT/busbar sesuai prosedur.",
+            "Jika suhu PDB tetap tinggi atau thermal trip berasal dari Grace/B200, simpan log dan eskalasi ke OEM; jangan membuka chassis atau menyentuh cold plate.",
+        ],
+        "GRACE_HOST_OS": [
+            "Kumpulkan journal/dmesg dengan timestamp di sekitar kejadian dan identifikasi kernel panic, OOM, soft lockup, atau service yang gagal.",
+            "Korelasikan kejadian dengan beban/maintenance dan bukti GPU, NVLink, serta SEL/SDR; jangan simpulkan hardware rusak hanya dari satu pesan OS.",
+            "Jika gejala berulang, simpan arsip One-key Log lengkap dan eskalasi dengan versi kernel/driver, timestamp, dan reproduksi kejadian.",
+        ],
+        "HEALTHY_OR_INCONCLUSIVE": [
+            "Tidak ada pola anomali yang cukup pada snippet terpilih; pastikan cakupan arsip dan waktu kejadian sesuai dengan keluhan.",
+            "Kumpulkan One-key Log terbaru beserta BMC SEL/SDR, inventory perangkat, dan log subsistem terkait pada rentang waktu yang sama sebelum menyimpulkan node sehat.",
+        ],
+    }
+    return steps_by_subsystem[subsystem]
 
 
 def analyze_with_ai(
@@ -119,11 +152,7 @@ def analyze_with_ai(
                 )
                 for s in snippets[:6]
             ],
-            l1_verification_steps=[
-                "Verifikasi status fisik & LED indikator pada compute tray / switch tray terkait.",
-                "Periksa telemetry suhu coolant, flow rate, dan status link NVLink/PCIe.",
-                "Set GEMINI_API_KEY jika ingin analisis korelasi AI mendalam otomatis.",
-            ],
+            l1_verification_steps=offline_l1_steps(subsystem),
             l2_escalation_notes="Lampirkan arsip .tar.gz asli, serial number tray, dan hasil pemeriksaan fisik L1.",
         )
 
@@ -176,11 +205,7 @@ def analyze_with_ai(
                 )
                 for s in snippets[:6]
             ],
-            l1_verification_steps=[
-                "Verifikasi status fisik & LED indikator pada compute tray / switch tray terkait.",
-                "Periksa telemetry suhu coolant, flow rate, dan status link NVLink/PCIe.",
-                "Pastikan GEMINI_API_KEY valid dan memiliki akses model Gemini.",
-            ],
+            l1_verification_steps=offline_l1_steps(subsystem),
             l2_escalation_notes="Lampirkan arsip .tar.gz asli, serial number tray, dan hasil pemeriksaan fisik L1.",
         )
 
@@ -206,7 +231,7 @@ def render_markdown(report: TriageReport) -> str:
         "## Ringkasan Eksekutif",
         report.executive_summary,
         "",
-        "## Dugaan Root Cause",
+        "## Diagnosis / Dugaan Root Cause",
         report.root_cause_hypothesis,
         "",
         "## Bukti Log Spesifik",
@@ -225,7 +250,7 @@ def render_markdown(report: TriageReport) -> str:
     else:
         lines.extend(["Tidak ada bukti log anomali signifikan yang tercatat.", ""])
 
-    lines.extend(["## Checklist Verifikasi L1 On-Site"])
+    lines.extend(["## Langkah Selanjutnya / Verifikasi L1 On-Site"])
     for step in report.l1_verification_steps:
         lines.append(f"- [ ] {step}")
 

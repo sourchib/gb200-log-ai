@@ -11,6 +11,8 @@ Opsional digunakan untuk korelasi bukti dan analisis yang lebih mendalam.
 
 - Ekstraksi aman arsip `.tar.gz`
 - Deteksi anomali pada log GPU, NVLink, host OS, BMC, daya, dan thermal
+- Diagnosis berbasis knowledge base untuk link/transceiver, GPU, fan/rail/thermal, dan PSU/power shelf
+- Langkah penanganan L1 berurutan dengan verifikasi dan batas eskalasi OEM
 - Inventaris keberadaan file SDR, SDL, dan SEL di arsip diagnostik
 - Redaksi IP dan MAC secara default
 - Analisis AI terstruktur menggunakan Gemini
