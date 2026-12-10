@@ -4,11 +4,12 @@ import json
 import os
 from pathlib import Path
 from typing import Literal
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-from google import genai
-from google.genai import types
 from pydantic import BaseModel, Field
 
+from src.knowledge_base import KnowledgeBaseError, build_reference_context
 from src.prefilter import LogSnippet
 
 
@@ -23,7 +24,7 @@ class TriageReport(BaseModel):
     archive_name: str
     diagnostic_artifacts: dict[str, list[str]] = Field(
         default_factory=dict,
-        description="Daftar file SDR, SDL, dan SEL yang ditemukan di dalam arsip",
+        description="Daftar file HMC, SDR, SDL, dan SEL yang ditemukan di dalam arsip",
     )
     severity: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
     primary_subsystem: Literal[
@@ -58,7 +59,8 @@ def build_context_payload(archive_name: str, total_files: int, snippets: list[Lo
     parts = [
         f"Arsip: {archive_name}",
         f"Total file log dipindai: {total_files}",
-        f"Total segmen anomali terpilih: {len(snippets)}",
+        f"Segmen triase terpilih: {len(snippets)}",
+        f"Segmen anomali: {sum(s.score >= 3 for s in snippets)}",
         "=" * 60,
     ]
     for i, snip in enumerate(snippets, start=1):
@@ -69,6 +71,64 @@ def build_context_payload(archive_name: str, total_files: int, snippets: list[Lo
             + "-" * 60
         )
     return "\n".join(parts)
+
+
+class DekaAPIError(RuntimeError):
+    pass
+
+
+def request_deka_report(
+    *,
+    api_key: str,
+    base_url: str,
+    model: str,
+    archive_name: str,
+    system_instruction: str,
+    user_payload: str,
+) -> TriageReport:
+    endpoint = f"{base_url.rstrip('/')}/chat/completions"
+    request_body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_instruction},
+            {"role": "user", "content": user_payload},
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.1,
+    }
+    request = Request(
+        endpoint,
+        data=json.dumps(request_body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urlopen(request, timeout=90) as response:
+            response_body = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise DekaAPIError(f"API mengembalikan HTTP {exc.code}.") from exc
+    except (URLError, TimeoutError) as exc:
+        raise DekaAPIError(f"Koneksi API gagal ({type(exc).__name__}).") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DekaAPIError("Respons API bukan JSON UTF-8 yang valid.") from exc
+
+    try:
+        content = response_body["choices"][0]["message"]["content"]
+        if isinstance(content, list):
+            content = "".join(
+                item.get("text", "") for item in content if isinstance(item, dict)
+            )
+        if not isinstance(content, str) or not content.strip():
+            raise TypeError("Konten respons kosong")
+        report_data = json.loads(content)
+        report_data["archive_name"] = archive_name
+        return TriageReport.model_validate(report_data)
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError, ValueError) as exc:
+        raise DekaAPIError("Respons API tidak sesuai format laporan triase JSON.") from exc
 
 
 def infer_subsystem_offline(signals: list[str]) -> str:
@@ -117,6 +177,64 @@ def offline_l1_steps(subsystem: str) -> list[str]:
     return steps_by_subsystem[subsystem]
 
 
+def build_local_report(
+    archive_name: str,
+    snippets: list[LogSnippet],
+    status: str,
+) -> TriageReport:
+    anomalies = [snippet for snippet in snippets if snippet.score >= 3]
+    signals = sorted({signal for snippet in anomalies for signal in snippet.matched_signals})
+    subsystem = infer_subsystem_offline(signals) if signals else "HEALTHY_OR_INCONCLUSIVE"
+    context_count = len(snippets) - len(anomalies)
+
+    if anomalies:
+        summary = f"{status}: ditemukan {len(anomalies)} segmen anomali pada {archive_name}."
+        if context_count:
+            summary += f" {context_count} cuplikan HMC/SDR/SDL turut disertakan sebagai konteks."
+        hypothesis = (
+            f"Indikasi awal mengarah ke subsistem {subsystem} berdasarkan sinyal: "
+            f"{', '.join(signals)}; konfirmasi masih memerlukan korelasi log."
+        )
+    elif context_count:
+        summary = (
+            f"{status}: tidak ditemukan pola anomali signifikan pada {archive_name}; "
+            f"{context_count} cuplikan HMC/SDR/SDL disertakan untuk pemeriksaan."
+        )
+        hypothesis = (
+            "Belum ada sinyal anomali yang cukup untuk menetapkan root cause. "
+            "Cuplikan HMC/SDR/SDL perlu dikorelasikan dengan keluhan dan timestamp."
+        )
+    else:
+        summary = f"{status}: tidak ditemukan anomali signifikan pada {archive_name}."
+        hypothesis = "Log tampak normal berdasarkan pola deteksi standar."
+
+    return TriageReport(
+        archive_name=archive_name,
+        severity="HIGH" if anomalies else "INFO",
+        primary_subsystem=subsystem,
+        executive_summary=summary,
+        root_cause_hypothesis=hypothesis,
+        affected_components=signals[:5] if signals else ["None"],
+        evidences=[
+            LogEvidence(
+                source_file=snippet.source_file,
+                line_range=f"{snippet.start_line}-{snippet.end_line}",
+                excerpt=snippet.content[:400],
+                interpretation=(
+                    f"Terdeteksi pola dengan skor {snippet.score}: "
+                    f"{', '.join(snippet.matched_signals)}"
+                    if snippet.score >= 3
+                    else f"Cuplikan {', '.join(snippet.matched_signals)} disertakan sebagai konteks; "
+                    "tidak ditandai sebagai anomali."
+                ),
+            )
+            for snippet in snippets[:6]
+        ],
+        l1_verification_steps=offline_l1_steps(subsystem),
+        l2_escalation_notes="Lampirkan arsip .tar.gz asli, serial number tray, dan hasil pemeriksaan L1.",
+    )
+
+
 def analyze_with_ai(
     archive_name: str,
     total_files: int,
@@ -124,89 +242,47 @@ def analyze_with_ai(
     prompt_path: Path = Path("prompts/gb200_triage.md"),
     model_name: str | None = None,
 ) -> TriageReport:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        top_signals = sorted({sig for s in snippets for sig in s.matched_signals})
-        subsystem = infer_subsystem_offline(top_signals) if snippets else "HEALTHY_OR_INCONCLUSIVE"
-        return TriageReport(
-            archive_name=archive_name,
-            severity="HIGH" if snippets else "INFO",
-            primary_subsystem=subsystem,
-            executive_summary=(
-                f"Mode Pre-Filter Lokal (GEMINI_API_KEY belum diset): ditemukan {len(snippets)} segmen anomali pada {archive_name}."
-                if snippets
-                else f"Tidak ditemukan anomali signifikan pada {archive_name}."
-            ),
-            root_cause_hypothesis=(
-                f"Indikasi awal mengarah ke subsistem {subsystem} berdasarkan sinyal: {', '.join(top_signals)}."
-                if snippets
-                else "Log tampak normal berdasarkan pola deteksi standar."
-            ),
-            affected_components=top_signals[:5] if top_signals else ["None"],
-            evidences=[
-                LogEvidence(
-                    source_file=s.source_file,
-                    line_range=f"{s.start_line}-{s.end_line}",
-                    excerpt=s.content[:400],
-                    interpretation=f"Terdeteksi pola kritis dengan skor {s.score}: {', '.join(s.matched_signals)}",
-                )
-                for s in snippets[:6]
-            ],
-            l1_verification_steps=offline_l1_steps(subsystem),
-            l2_escalation_notes="Lampirkan arsip .tar.gz asli, serial number tray, dan hasil pemeriksaan fisik L1.",
+    api_key = os.getenv("DEKA_API_KEY")
+    chosen_model = model_name or os.getenv("DEKA_MODEL")
+    if not api_key or not chosen_model:
+        missing_config = (
+            "DEKA_API_KEY belum diset" if not api_key else "DEKA_MODEL belum diset"
         )
-
-    chosen_model = model_name or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-    system_instruction = load_system_prompt(prompt_path) + "\nATURAN OUTPUT: Tulis hasil analisis langsung ke intinya saja tanpa catatan tambahan, pengantar basa-basi, atau catatan penutup. Langsung cantumkan baris log/bukti, subsistem, root cause, dan aksi langsung."
-    user_payload = build_context_payload(archive_name, total_files, snippets)
+        return build_local_report(
+            archive_name,
+            snippets,
+            f"Mode Pre-Filter Lokal ({missing_config})",
+        )
 
     try:
-        client = genai.Client(
+        system_instruction = (
+            load_system_prompt(prompt_path)
+            + "\nATURAN OUTPUT: Tulis hasil analisis langsung ke intinya saja tanpa catatan tambahan, "
+            "pengantar basa-basi, atau catatan penutup. Langsung cantumkan baris log/bukti, subsistem, "
+            "root cause, dan aksi langsung. Materi referensi hanya panduan; bukan bukti bahwa kondisi "
+            "atau kerusakan tertentu benar-benar terjadi."
+        )
+        user_payload = (
+            build_context_payload(archive_name, total_files, snippets)
+            + "\n\n"
+            + build_reference_context(snippets)
+        )
+        report = request_deka_report(
             api_key=api_key,
-            http_options=types.HttpOptions(api_version="v1beta"),
-        )
-        response = client.models.generate_content(
+            base_url=os.getenv("DEKA_BASE_URL", "https://dekallm.cloudeka.ai/v1"),
             model=chosen_model,
-            contents=user_payload,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                response_mime_type="application/json",
-                response_schema=TriageReport,
-                temperature=0.1,
-            ),
-        )
-        data = json.loads(response.text)
-        data["archive_name"] = archive_name
-        return TriageReport.model_validate(data)
-    except Exception as exc:
-        top_signals = sorted({sig for s in snippets for sig in s.matched_signals})
-        subsystem = infer_subsystem_offline(top_signals) if snippets else "HEALTHY_OR_INCONCLUSIVE"
-        return TriageReport(
             archive_name=archive_name,
-            severity="HIGH" if snippets else "INFO",
-            primary_subsystem=subsystem,
-            executive_summary=(
-                f"Fallback Pre-Filter (Error Gemini API: {exc}). Ditemukan {len(snippets)} segmen anomali pada {archive_name}."
-                if snippets
-                else f"Fallback Pre-Filter (Error Gemini API: {exc}). Tidak ditemukan anomali signifikan pada {archive_name}."
-            ),
-            root_cause_hypothesis=(
-                f"Indikasi awal mengarah ke subsistem {subsystem} berdasarkan sinyal: {', '.join(top_signals)}."
-                if snippets
-                else "Log tampak normal berdasarkan pola deteksi standar."
-            ),
-            affected_components=top_signals[:5] if top_signals else ["None"],
-            evidences=[
-                LogEvidence(
-                    source_file=s.source_file,
-                    line_range=f"{s.start_line}-{s.end_line}",
-                    excerpt=s.content[:400],
-                    interpretation=f"Terdeteksi pola kritis dengan skor {s.score}: {', '.join(s.matched_signals)}",
-                )
-                for s in snippets[:6]
-            ],
-            l1_verification_steps=offline_l1_steps(subsystem),
-            l2_escalation_notes="Lampirkan arsip .tar.gz asli, serial number tray, dan hasil pemeriksaan fisik L1.",
+            system_instruction=system_instruction,
+            user_payload=user_payload,
+        )
+        report.archive_name = archive_name
+        return report
+    except (DekaAPIError, KnowledgeBaseError, OSError) as exc:
+        error_source = "referensi SOP/XID lokal" if isinstance(exc, KnowledgeBaseError) else "Deka API"
+        return build_local_report(
+            archive_name,
+            snippets,
+            f"Fallback Pre-Filter (Error {error_source}: {exc})",
         )
 
 
@@ -218,7 +294,7 @@ def render_markdown(report: TriageReport) -> str:
         f"- **Subsistem Utama:** `{report.primary_subsystem}`",
         f"- **Komponen Terdampak:** {', '.join(report.affected_components) if report.affected_components else '-'}",
         "",
-        "## Keberadaan File SDR / SDL / SEL",
+        "## Keberadaan File HMC / SDR / SDL / SEL",
     ]
 
     for artifact, paths in report.diagnostic_artifacts.items():

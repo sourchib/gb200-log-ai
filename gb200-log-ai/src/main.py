@@ -67,7 +67,7 @@ def main() -> None:
     parser.add_argument("--input-dir", default=None, help="Folder berisi banyak file .tar.gz")
     parser.add_argument("--out-dir", default="outputs", help="Direktori output laporan")
     parser.add_argument("--no-redact", action="store_true", help="Nonaktifkan redaksi IP/MAC")
-    parser.add_argument("--model", default=None, help="Override nama model Gemini (default: gemini-2.5-flash)")
+    parser.add_argument("--model", default=None, help="Override nama model DEKA_MODEL")
     args = parser.parse_args()
 
     archives = collect_archives(args.archives, args.input_dir)

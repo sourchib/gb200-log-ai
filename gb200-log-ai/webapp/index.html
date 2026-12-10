@@ -320,7 +320,7 @@
         </div>
       `).join('') || '<p class="text-xs text-slate-500">Tidak ada potongan error kritis.</p>';
       const artifacts = d.diagnostic_artifacts || {};
-      const artifactsHtml = ['SDR', 'SDL', 'SEL'].map(name => {
+      const artifactsHtml = ['HMC', 'SDR', 'SDL', 'SEL'].map(name => {
         const paths = artifacts[name] || [];
         const status = paths.length ? 'Ditemukan' : 'Tidak ditemukan';
         const files = paths.length
@@ -363,7 +363,7 @@
         </div>
 
         <div class="mt-4 p-3.5 rounded-lg bg-slate-950 border border-slate-800">
-          <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Keberadaan File SDR / SDL / SEL</h4>
+          <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Keberadaan File HMC / SDR / SDL / SEL</h4>
           <div class="space-y-2">${artifactsHtml}</div>
         </div>
 

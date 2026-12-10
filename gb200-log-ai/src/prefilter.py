@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from src.extractor import ExtractedLogFile
+
+from src.extractor import DIAGNOSTIC_ARTIFACTS, ExtractedLogFile
 
 CRITICAL_PATTERNS: list[tuple[str, int]] = [
     (r"\bXid\b.*?\b\d+\b", 10),
@@ -25,6 +26,11 @@ COMPILED_PATTERNS = [(re.compile(pat, re.IGNORECASE), score) for pat, score in C
 
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 MAC_RE = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")
+TELEMETRY_CONTEXT_RE = re.compile(
+    r"\b(sensor|fan|rpm|voltage|volt|temperature|thermal|power|status|health|"
+    r"event|alarm|xid|warning|critical|normal|upper|lower)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -61,13 +67,49 @@ def extract_anomaly_snippets(
     max_snippets: int = 25,
     redact: bool = True,
 ) -> list[LogSnippet]:
+    if max_snippets <= 0:
+        return []
+
     all_snippets: list[LogSnippet] = []
+    diagnostic_contexts: dict[str, LogSnippet] = {}
 
     for lf in log_files:
         try:
             lines = lf.full_path.read_text(encoding="utf-8", errors="replace").splitlines()
         except Exception:
             continue
+
+        artifact = next(
+            (
+                name
+                for name in ("HMC", "SDR", "SDL", "SEL")
+                if DIAGNOSTIC_ARTIFACTS[name].search(lf.relative_path)
+            ),
+            None,
+        )
+        if artifact and artifact not in diagnostic_contexts:
+            matching_lines = [
+                index for index, line in enumerate(lines) if TELEMETRY_CONTEXT_RE.search(line)
+            ]
+            selected_lines = (
+                matching_lines[:40]
+                if matching_lines
+                else list(range(min(20, len(lines))))
+            )
+            if selected_lines:
+                context = "\n".join(
+                    f"{line + 1}: {lines[line][:500]}" for line in selected_lines
+                )[:12000]
+                if redact:
+                    context = redact_sensitive(context)
+                diagnostic_contexts[artifact] = LogSnippet(
+                    source_file=lf.relative_path,
+                    start_line=selected_lines[0] + 1,
+                    end_line=selected_lines[-1] + 1,
+                    score=1,
+                    matched_signals=[f"{artifact} telemetry context"],
+                    content=context,
+                )
 
         windows: list[tuple[int, int, int, set[str]]] = []
         for idx, line in enumerate(lines):
@@ -97,4 +139,10 @@ def extract_anomaly_snippets(
             )
 
     all_snippets.sort(key=lambda s: (-s.score, s.source_file, s.start_line))
-    return all_snippets[:max_snippets]
+    contexts = [
+        diagnostic_contexts[name]
+        for name in ("HMC", "SDR", "SDL", "SEL")
+        if name in diagnostic_contexts
+    ][:max_snippets]
+    anomaly_limit = max(0, max_snippets - len(contexts))
+    return all_snippets[:anomaly_limit] + contexts

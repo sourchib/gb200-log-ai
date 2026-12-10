@@ -3,7 +3,7 @@ name: Batch Analyze GB200 Log Archives
 on:
   push:
     paths:
-      - "incoming/**/*.tar.gz"
+      - "gb200-log-ai/incoming/**/*.tar.gz"
   workflow_dispatch:
     inputs:
       target_dir:
@@ -14,6 +14,9 @@ on:
 jobs:
   analyze-batch:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gb200-log-ai
     permissions:
       contents: read
     steps:
@@ -34,12 +37,14 @@ jobs:
         id: changed
         if: github.event_name == 'push'
         run: |
-          FILES=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- 'incoming/**/*.tar.gz' | tr '\n' ' ')
+          FILES=$(git -C .. diff --name-only --diff-filter=AM HEAD~1 HEAD -- 'gb200-log-ai/incoming/**/*.tar.gz' | sed 's#^gb200-log-ai/##' | tr '\n' ' ')
           echo "files=$FILES" >> "$GITHUB_OUTPUT"
 
       - name: Run GB200 AI Log Analyzer on archives
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DEKA_API_KEY: ${{ secrets.DEKA_API_KEY }}
+          DEKA_BASE_URL: ${{ vars.DEKA_BASE_URL || 'https://dekallm.cloudeka.ai/v1' }}
+          DEKA_MODEL: ${{ vars.DEKA_MODEL }}
           CHANGED_FILES: ${{ steps.changed.outputs.files }}
           TARGET_DIR: ${{ github.event.inputs.target_dir || 'incoming' }}
         run: |
@@ -53,5 +58,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gb200-batch-triage-reports
-          path: outputs/
+          path: gb200-log-ai/outputs/
           if-no-files-found: warn

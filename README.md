@@ -4,8 +4,13 @@ GB200 Log AI adalah aplikasi untuk menganalisis arsip diagnostik NVIDIA GB200
 berformat `.tar.gz`, melakukan triase otomatis, menyimpan hasil diagnosis, dan
 menyediakan forum kolaborasi untuk eskalasi NOC / L1 / L2.
 
-Aplikasi dapat berjalan sepenuhnya dengan pre-filter lokal. Gemini API
-Opsional digunakan untuk korelasi bukti dan analisis yang lebih mendalam.
+Aplikasi dapat berjalan sepenuhnya dengan pre-filter lokal. Deka LLM API
+opsional digunakan untuk korelasi bukti dan analisis yang lebih mendalam.
+Saat analisis AI aktif, aplikasi membaca
+`gb200-log-ai/dokumen_xid/SOP GB200 All.pdf` dan
+`gb200-log-ai/dokumen_xid/Xid-Catalog.xlsx` secara lokal, lalu mengirim cuplikan
+yang relevan sebagai acuan SOP dan XID. Fallback lokal tetap berbasis aturan
+deterministik dan tidak menggunakan seluruh isi dokumen.
 
 ## Fitur Utama
 
@@ -13,9 +18,9 @@ Opsional digunakan untuk korelasi bukti dan analisis yang lebih mendalam.
 - Deteksi anomali pada log GPU, NVLink, host OS, BMC, daya, dan thermal
 - Diagnosis berbasis knowledge base untuk link/transceiver, GPU, fan/rail/thermal, dan PSU/power shelf
 - Langkah penanganan L1 berurutan dengan verifikasi dan batas eskalasi OEM
-- Inventaris keberadaan file SDR, SDL, dan SEL di arsip diagnostik
+- Inventaris dan pembacaan file HMC, SDR, SDL, dan SEL berbasis teks di arsip diagnostik
 - Redaksi IP dan MAC secara default
-- Analisis AI terstruktur menggunakan Gemini
+- Analisis AI terstruktur menggunakan endpoint OpenAI-compatible Deka LLM
 - Fallback analisis lokal bila API key belum tersedia atau terjadi error API
 - Laporan output dalam format Markdown dan JSON
 - Dashboard web untuk upload, diagnosis, riwayat, dan forum insiden
@@ -30,6 +35,9 @@ Opsional digunakan untuk korelasi bukti dan analisis yang lebih mendalam.
 `-- gb200-log-ai/
     |-- .github/workflows/     # Workflow analisis batch GitHub Actions
     |-- data/                  # Database SQLite runtime
+    |-- dokumen_xid/           # SOP dan katalog XID lokal untuk referensi
+    |   |-- SOP GB200 All.pdf
+    |   `-- Xid-Catalog.xlsx
     |-- incoming/              # Arsip .tar.gz yang akan diproses
     |-- outputs/               # Laporan Markdown dan JSON
     |-- prompts/               # Prompt sistem untuk triase GB200
@@ -43,7 +51,7 @@ Opsional digunakan untuk korelasi bukti dan analisis yang lebih mendalam.
 
 - Python 3.11 atau lebih baru
 - `pip`
-- Gemini API key hanya diperlukan untuk analisis AI
+- Deka API key dan nama model hanya diperlukan untuk analisis AI
 
 ## Pengaturan di macOS (MacBox OS)
 
@@ -89,18 +97,22 @@ Pada Windows PowerShell, aktifkan virtual environment dengan:
 .venv\Scripts\Activate.ps1
 ```
 
-## Konfigurasi Gemini
+## Konfigurasi Deka LLM
 
-Analisis dapat dijalankan tanpa API key melalui mode pre-filter lokal. Untuk
-mengaktifkan analisis Gemini, export environment variable berikut:
+Analisis dapat dijalankan tanpa API key/model melalui mode pre-filter lokal. Untuk
+mengaktifkan analisis Deka, atur API key, nama model yang tersedia pada akun
+Deka, dan (opsional) base URL:
 
 ```bash
-export GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
-# Opsional, default: gemini-2.5-flash
-export GEMINI_MODEL="gemini-2.5-flash"
+export DEKA_API_KEY="YOUR_DEKA_API_KEY"
+export DEKA_BASE_URL="https://dekallm.cloudeka.ai/v1"
+export DEKA_MODEL="YOUR_DEKA_MODEL"
 ```
 
 Jangan menyimpan API key di source code atau commit `.env` ke repositori.
+Nilai `DEKA_MODEL` harus sesuai dengan model yang diaktifkan untuk akun Deka.
+Permintaan API berisi potongan log yang telah direduksi serta cuplikan SOP/XID
+yang relevan; pastikan penggunaan layanan eksternal sesuai kebijakan data Anda.
 
 ## Menjalankan Web App
 
@@ -140,13 +152,13 @@ Memproses seluruh arsip dalam satu folder:
 python -m src.main --input-dir incoming --out-dir outputs
 ```
 
-Menggunakan model Gemini tertentu:
+Memilih model Deka tertentu (juga dapat diatur melalui `DEKA_MODEL`):
 
 ```bash
 python -m src.main \
   --input-dir incoming \
   --out-dir outputs \
-  --model gemini-2.5-flash
+  --model YOUR_DEKA_MODEL
 ```
 
 Opsi `--no-redact` menonaktifkan redaksi IP/MAC:
@@ -178,11 +190,13 @@ Workflow `.github/workflows/analyze-gb200-logs.yml` dijalankan ketika:
 - Workflow dijalankan secara manual melalui **Actions**
 - Arsip dipilih dari folder yang ditentukan pada input manual
 
-Tambahkan `GEMINI_API_KEY` sebagai repository secret agar workflow menggunakan
-analisis Gemini:
+Tambahkan `DEKA_API_KEY` sebagai repository secret agar workflow menggunakan
+analisis Deka. Tambahkan repository variable `DEKA_MODEL` dengan model yang
+diaktifkan di akun Anda; `DEKA_BASE_URL` opsional dan default-nya
+`https://dekallm.cloudeka.ai/v1`:
 
 1. Buka **Settings > Secrets and variables > Actions**
-2. Buat repository secret bernama `GEMINI_API_KEY`
+2. Buat repository secret bernama `DEKA_API_KEY`
 3. Jalankan workflow **Batch Analyze GB200 Log Archives**
 
 Workflow mengunggah seluruh isi `outputs/` sebagai artifact GitHub Actions.
@@ -197,7 +211,7 @@ Workflow mengunggah seluruh isi `outputs/` sebagai artifact GitHub Actions.
 
 ## Keamanan dan Privasi
 
-- Arsip diproses secara lokal atau melalui Gemini hanya untuk operasi analisis.
+- Arsip diproses secara lokal atau dikirim ke Deka untuk operasi analisis jika API diaktifkan.
 - Redaksi IP dan MAC aktif secara default.
 - API key tidak boleh dikomit ke Git.
 - Arsip diagnostik dapat berisi data operasional sensitif. Gunakan environment

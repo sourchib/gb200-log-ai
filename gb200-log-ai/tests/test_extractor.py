@@ -9,6 +9,7 @@ from pathlib import Path
 
 from src import database
 from src.extractor import extract_archive
+from src.prefilter import extract_anomaly_snippets
 
 
 class ExtractArchiveTests(unittest.TestCase):
@@ -20,6 +21,8 @@ class ExtractArchiveTests(unittest.TestCase):
                 "bmc/IPMI_SDR_dump.bin": b"not an extracted log",
                 "bmc/ipmi_sdl.txt": b"SDL data",
                 "bmc/system-event-log.txt": b"SEL data",
+                "bmc/HMC_event.log": b"HMC event data",
+                "bmc/sensor_dump.sdr": b"Sensor data record",
             }
             with tarfile.open(archive_path, "w:gz") as archive:
                 for name, content in files.items():
@@ -28,13 +31,29 @@ class ExtractArchiveTests(unittest.TestCase):
                     archive.addfile(info, io.BytesIO(content))
 
             result = extract_archive(archive_path, root / "extracted")
+            snippets = extract_anomaly_snippets(result.log_files)
 
-        self.assertEqual(result.diagnostic_artifacts["SDR"], ["bmc/IPMI_SDR_dump.bin"])
+        self.assertEqual(
+            result.diagnostic_artifacts["SDR"],
+            ["bmc/IPMI_SDR_dump.bin", "bmc/sensor_dump.sdr"],
+        )
         self.assertEqual(result.diagnostic_artifacts["SDL"], ["bmc/ipmi_sdl.txt"])
         self.assertEqual(result.diagnostic_artifacts["SEL"], ["bmc/system-event-log.txt"])
+        self.assertEqual(result.diagnostic_artifacts["HMC"], ["bmc/HMC_event.log"])
         self.assertEqual(
             {log.relative_path for log in result.log_files},
-            {"bmc/ipmi_sdl.txt", "bmc/system-event-log.txt"},
+            {
+                "bmc/ipmi_sdl.txt",
+                "bmc/system-event-log.txt",
+                "bmc/HMC_event.log",
+                "bmc/sensor_dump.sdr",
+            },
+        )
+        self.assertTrue(
+            any("HMC telemetry context" in snippet.matched_signals for snippet in snippets)
+        )
+        self.assertTrue(
+            any("SEL telemetry context" in snippet.matched_signals for snippet in snippets)
         )
 
     def test_does_not_match_artifact_acronyms_inside_other_words(self) -> None:
@@ -49,7 +68,7 @@ class ExtractArchiveTests(unittest.TestCase):
 
             result = extract_archive(archive_path, root / "extracted")
 
-        self.assertEqual(result.diagnostic_artifacts, {"SDR": [], "SDL": [], "SEL": []})
+        self.assertEqual(result.diagnostic_artifacts, {"HMC": [], "SDR": [], "SDL": [], "SEL": []})
 
 
 class DiagnosisDatabaseTests(unittest.TestCase):
