@@ -128,6 +128,33 @@ class DekaAnalyzerTests(unittest.TestCase):
         )
         self.assertIn("evidences", schema["required"])
 
+    def test_analysis_uses_gemini_key_and_openai_compatible_endpoint(self) -> None:
+        report = TriageReport(
+            archive_name="node.tar.gz",
+            severity="INFO",
+            primary_subsystem="HEALTHY_OR_INCONCLUSIVE",
+            executive_summary="Tidak ada anomali yang terdeteksi.",
+            root_cause_hypothesis="Data belum cukup untuk menentukan akar masalah.",
+            affected_components=[],
+            evidences=[],
+            l1_verification_steps=["Kumpulkan log pada rentang waktu kejadian."],
+            l2_escalation_notes="Lampirkan log lengkap jika masalah berulang.",
+        )
+        with (
+            patch.dict("os.environ", {"GEMINI_API_KEY": "gemini-test-key"}, clear=True),
+            patch("src.ai_analyzer.build_reference_context", return_value=""),
+            patch("src.ai_analyzer.request_deka_report", return_value=report) as api_request,
+        ):
+            analyze_with_ai("node.tar.gz", 1, [], prompt_path=Path("missing-prompt.md"))
+
+        request = api_request.call_args.kwargs
+        self.assertEqual(request["api_key"], "gemini-test-key")
+        self.assertEqual(request["model"], "gemini-2.5-flash")
+        self.assertEqual(
+            request["base_url"],
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

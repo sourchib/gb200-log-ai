@@ -251,11 +251,19 @@ def analyze_with_ai(
     prompt_path: Path = Path("prompts/gb200_triage.md"),
     model_name: str | None = None,
 ) -> TriageReport:
-    api_key = os.getenv("DEKA_API_KEY")
-    chosen_model = model_name or os.getenv("DEKA_MODEL")
+    gemini_api_key = os.getenv("GEMINI_API_KEY")
+    is_gemini = bool(gemini_api_key)
+    api_key = gemini_api_key or os.getenv("DEKA_API_KEY")
+    chosen_model = model_name or os.getenv(
+        "GEMINI_MODEL" if is_gemini else "DEKA_MODEL"
+    )
+    if is_gemini and not chosen_model:
+        chosen_model = "gemini-2.5-flash"
     if not api_key or not chosen_model:
         missing_config = (
-            "DEKA_API_KEY belum diset" if not api_key else "DEKA_MODEL belum diset"
+            "GEMINI_API_KEY atau DEKA_API_KEY belum diset"
+            if not api_key
+            else "DEKA_MODEL belum diset"
         )
         return build_local_report(
             archive_name,
@@ -279,7 +287,12 @@ def analyze_with_ai(
         )
         report = request_deka_report(
             api_key=api_key,
-            base_url=os.getenv("DEKA_BASE_URL", "https://dekallm.cloudeka.ai/v1"),
+            base_url=os.getenv(
+                "GEMINI_BASE_URL" if is_gemini else "DEKA_BASE_URL",
+                "https://generativelanguage.googleapis.com/v1beta/openai"
+                if is_gemini
+                else "https://dekallm.cloudeka.ai/v1",
+            ),
             model=chosen_model,
             archive_name=archive_name,
             system_instruction=system_instruction,
@@ -288,7 +301,13 @@ def analyze_with_ai(
         report.archive_name = archive_name
         return report
     except (DekaAPIError, KnowledgeBaseError, OSError) as exc:
-        error_source = "referensi SOP/XID lokal" if isinstance(exc, KnowledgeBaseError) else "Deka API"
+        error_source = (
+            "referensi SOP/XID lokal"
+            if isinstance(exc, KnowledgeBaseError)
+            else "Gemini API"
+            if is_gemini
+            else "Deka API"
+        )
         return build_local_report(
             archive_name,
             snippets,

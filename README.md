@@ -81,27 +81,57 @@ uvicorn src.web_app:app --host 127.0.0.1 --port 8000 --reload
 
 Buka `http://localhost:8000` di browser macOS.
 
-## Instalasi
+## Instalasi di Linux
 
 ```bash
 cd gb200-log-ai
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Pada Windows PowerShell, aktifkan virtual environment dengan:
+## Instalasi di Windows (PowerShell)
 
 ```powershell
-.venv\Scripts\Activate.ps1
+cd .\gb200-log-ai
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
 ```
 
-## Konfigurasi Deka LLM
+Jika aktivasi diblokir oleh execution policy, izinkan script hanya untuk sesi
+PowerShell saat ini, lalu aktifkan ulang:
 
-Analisis dapat dijalankan tanpa API key/model melalui mode pre-filter lokal. Untuk
-mengaktifkan analisis Deka, atur API key, nama model yang tersedia pada akun
-Deka, dan (opsional) base URL:
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+Setelah environment aktif, jalankan perintah dari direktori `gb200-log-ai`.
+
+## Konfigurasi Gemini atau Deka
+
+Tanpa API key, aplikasi memakai mode pre-filter lokal. Untuk memakai Gemini,
+buat API key di [Google AI Studio](https://aistudio.google.com/apikey), lalu
+atur variabel berikut di terminal yang sama sebelum menjalankan aplikasi. Model
+default adalah `gemini-2.5-flash`; `GEMINI_BASE_URL` bersifat opsional.
+
+```bash
+export GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
+export GEMINI_MODEL="gemini-2.5-flash"
+```
+
+Di Windows PowerShell:
+
+```powershell
+$env:GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"
+$env:GEMINI_MODEL = "gemini-2.5-flash"
+```
+
+Jika ingin menggunakan Deka, atur variabel berikut sebagai gantinya. Gemini
+dipilih bila `GEMINI_API_KEY` dan `DEKA_API_KEY` sama-sama tersedia.
 
 ```bash
 export DEKA_API_KEY="YOUR_DEKA_API_KEY"
@@ -109,17 +139,33 @@ export DEKA_BASE_URL="https://dekallm.cloudeka.ai/v1"
 export DEKA_MODEL="YOUR_DEKA_MODEL"
 ```
 
+```powershell
+$env:DEKA_API_KEY = "YOUR_DEKA_API_KEY"
+$env:DEKA_BASE_URL = "https://dekallm.cloudeka.ai/v1"
+$env:DEKA_MODEL = "YOUR_DEKA_MODEL"
+```
+
 Jangan menyimpan API key di source code atau commit `.env` ke repositori.
-Nilai `DEKA_MODEL` harus sesuai dengan model yang diaktifkan untuk akun Deka.
-Permintaan API berisi potongan log yang telah direduksi serta cuplikan SOP/XID
-yang relevan; pastikan penggunaan layanan eksternal sesuai kebijakan data Anda.
+Pastikan model tersedia untuk akun Anda. Permintaan API berisi potongan log yang
+telah direduksi serta cuplikan SOP/XID yang relevan; pastikan penggunaan layanan
+eksternal sesuai kebijakan data Anda.
 
 ## Menjalankan Web App
+
+Di Linux:
 
 ```bash
 cd gb200-log-ai
 source .venv/bin/activate
 uvicorn src.web_app:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Di Windows PowerShell:
+
+```powershell
+cd .\gb200-log-ai
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn src.web_app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Buka `http://localhost:8000`.
@@ -138,32 +184,31 @@ arsip contoh `samples/sample-gb200-diag.tar.gz`.
 
 ## Menjalankan CLI
 
+Jalankan dari direktori `gb200-log-ai` setelah mengaktifkan virtual
+environment. Contoh berikut menggunakan satu baris agar bisa dipakai di Linux
+dan Windows PowerShell.
+
 Memproses satu atau beberapa arsip:
 
-```bash
-python -m src.main \
-  --archives incoming/23E400537-after-onekeylog.tar.gz \
-  --out-dir outputs
+```text
+python -m src.main --archives incoming/23E400537-after-onekeylog.tar.gz --out-dir outputs
 ```
 
 Memproses seluruh arsip dalam satu folder:
 
-```bash
+```text
 python -m src.main --input-dir incoming --out-dir outputs
 ```
 
 Memilih model Deka tertentu (juga dapat diatur melalui `DEKA_MODEL`):
 
-```bash
-python -m src.main \
-  --input-dir incoming \
-  --out-dir outputs \
-  --model YOUR_DEKA_MODEL
+```text
+python -m src.main --input-dir incoming --out-dir outputs --model YOUR_DEKA_MODEL
 ```
 
 Opsi `--no-redact` menonaktifkan redaksi IP/MAC:
 
-```bash
+```text
 python -m src.main --input-dir incoming --no-redact
 ```
 
