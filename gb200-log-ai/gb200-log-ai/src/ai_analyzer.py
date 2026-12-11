@@ -5,11 +5,14 @@ import os
 from pathlib import Path
 from typing import Literal
 
+from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
 from src.prefilter import LogSnippet
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
 class LogEvidence(BaseModel):
