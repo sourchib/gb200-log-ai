@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from src.ai_analyzer import TriageReport, analyze_with_ai, request_deka_report
@@ -84,6 +85,48 @@ class DekaAnalyzerTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
         self.assertEqual(report.severity, "HIGH")
         self.assertIsInstance(report, TriageReport)
+
+    def test_analysis_sends_the_expected_triage_schema_to_the_model(self) -> None:
+        report = TriageReport(
+            archive_name="node.tar.gz",
+            severity="INFO",
+            primary_subsystem="HEALTHY_OR_INCONCLUSIVE",
+            executive_summary="Tidak ada anomali yang terdeteksi.",
+            root_cause_hypothesis="Data belum cukup untuk menentukan akar masalah.",
+            affected_components=[],
+            evidences=[],
+            l1_verification_steps=["Kumpulkan log pada rentang waktu kejadian."],
+            l2_escalation_notes="Lampirkan log lengkap jika masalah berulang.",
+        )
+        with (
+            patch.dict("os.environ", {"DEKA_API_KEY": "test-key", "DEKA_MODEL": "test-model"}),
+            patch("src.ai_analyzer.build_reference_context", return_value=""),
+            patch("src.ai_analyzer.request_deka_report", return_value=report) as api_request,
+        ):
+            analyze_with_ai("node.tar.gz", 1, [], prompt_path=Path("missing-prompt.md"))
+
+        system_instruction = api_request.call_args.kwargs["system_instruction"]
+        schema_text = system_instruction.split(
+            "<triage_json_schema>\n",
+            1,
+        )[1].split("\n</triage_json_schema>", 1)[0]
+        schema = json.loads(schema_text)
+        properties = schema["properties"]
+        self.assertEqual(
+            properties["severity"]["enum"],
+            ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"],
+        )
+        self.assertEqual(
+            properties["primary_subsystem"]["enum"],
+            [
+                "GPU_COMPUTE",
+                "NVLINK_FABRIC",
+                "GRACE_HOST_OS",
+                "BMC_POWER_THERMAL",
+                "HEALTHY_OR_INCONCLUSIVE",
+            ],
+        )
+        self.assertIn("evidences", schema["required"])
 
 
 if __name__ == "__main__":

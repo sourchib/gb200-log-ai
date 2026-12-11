@@ -48,6 +48,15 @@ def load_system_prompt(prompt_path: Path) -> str:
     return "Analisis log diagnostik NVIDIA GB200 dan keluarkan hasil triase terstruktur."
 
 
+def build_triage_schema_instruction() -> str:
+    schema = json.dumps(TriageReport.model_json_schema(), ensure_ascii=False, indent=2)
+    return (
+        "\n\nKELUARAN WAJIB: Balas dengan tepat satu objek JSON yang mengikuti JSON Schema "
+        "berikut. Jangan gunakan Markdown/code fence atau teks lain di luar JSON.\n"
+        f"<triage_json_schema>\n{schema}\n</triage_json_schema>"
+    )
+
+
 def build_context_payload(archive_name: str, total_files: int, snippets: list[LogSnippet]) -> str:
     if not snippets:
         return (
@@ -257,6 +266,7 @@ def analyze_with_ai(
     try:
         system_instruction = (
             load_system_prompt(prompt_path)
+            + build_triage_schema_instruction()
             + "\nATURAN OUTPUT: Tulis hasil analisis langsung ke intinya saja tanpa catatan tambahan, "
             "pengantar basa-basi, atau catatan penutup. Langsung cantumkan baris log/bukti, subsistem, "
             "root cause, dan aksi langsung. Materi referensi hanya panduan; bukan bukti bahwa kondisi "

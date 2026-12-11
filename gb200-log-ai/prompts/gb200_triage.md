@@ -58,4 +58,4 @@ Terapkan hanya cabang yang relevan dengan bukti dan konteks. Jangan menginstruks
 
 ## Format jawaban
 
-Isi seluruh field sesuai schema JSON yang diminta. Checklist harus dimulai dari tindakan aman dan murah, berurutan, tidak menyatukan beberapa langkah isolasi dalam satu item, dan menyebutkan hasil yang menentukan langkah berikutnya. Untuk tidak ada bukti relevan, checklist berisi langkah pengumpulan log/telemetry yang diperlukan, bukan tindakan penggantian hardware.
+Keluarkan tepat satu objek JSON yang mengikuti JSON Schema yang disertakan pada instruksi sistem; jangan gunakan Markdown, code fence, atau teks di luar JSON. Checklist harus dimulai dari tindakan aman dan murah, berurutan, tidak menyatukan beberapa langkah isolasi dalam satu item, dan menyebutkan hasil yang menentukan langkah berikutnya. Untuk tidak ada bukti relevan, checklist berisi langkah pengumpulan log/telemetry yang diperlukan, bukan tindakan penggantian hardware.
