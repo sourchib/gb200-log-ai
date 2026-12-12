@@ -18,7 +18,8 @@ from app.log_parser import (
     redact_sensitive_text,
     sanitize_relative_path,
 )
-from app.models import GenerateLogRequest, XidEvent
+from app.models import DiagnosisResult, GenerateLogRequest, XidEvent
+from app.storage import TriageStorage
 from app.xid_catalog import XidCatalogEngine
 from main import app
 
@@ -218,6 +219,31 @@ class TestFastAPIEndpoints(unittest.TestCase):
         r2 = self.client.post("/api/config/ai", json={"clear_override": True})
         self.assertEqual(r2.status_code, 200)
         self.assertNotEqual(r2.json()["source"], "ui_config")
+
+    def test_generator_download_and_storage_clear_all(self) -> None:
+        r_dl = self.client.post(
+            "/api/generator/download",
+            json={"rack_identity": "CGK3A-RACK04-TRAY02", "scenario": "nvlink5_si_disruption"},
+        )
+        self.assertEqual(r_dl.status_code, 200)
+        self.assertEqual(r_dl.headers["content-type"], "application/gzip")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_store = TriageStorage(data_dir=Path(tmpdir))
+            d1 = DiagnosisResult(
+                id="diag-test-1",
+                created_at="2026-12-12T10:00:00Z",
+                rack_identity="RACK-01",
+                overall_severity="HIGH",
+                executive_summary="**Summary** test",
+                root_cause_diagnosis="Root cause test",
+            )
+            tmp_store.save_diagnosis(d1)
+            items = tmp_store.list_history()
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0].executive_summary_short, "Summary test")
+            self.assertEqual(tmp_store.clear_all_diagnoses(), 1)
+            self.assertEqual(len(tmp_store.list_history()), 0)
 
 
 if __name__ == "__main__":

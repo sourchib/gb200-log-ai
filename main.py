@@ -352,6 +352,12 @@ async def get_history_detail(diag_id: str) -> DiagnosisResult:
     return res
 
 
+@app.delete("/api/history")
+async def clear_all_history() -> Dict[str, int]:
+    removed = storage.clear_all_diagnoses()
+    return {"deleted_count": removed}
+
+
 @app.delete("/api/history/{diag_id}")
 async def delete_history_item(diag_id: str) -> Dict[str, bool]:
     deleted = storage.delete_diagnosis(diag_id)
@@ -378,7 +384,7 @@ async def generate_logs(req: GenerateLogRequest) -> GenerateLogResponse:
 @app.post("/api/generator/download")
 async def download_generated_bundle(
     req: GenerateLogRequest,
-    save_to_data: bool = True,
+    save_to_data: bool = False,
 ) -> Response:
     gen = generate_live_gb200_logs(req)
     tar_bytes = package_generated_tar_gz(gen.rack_identity, gen.files)
@@ -416,5 +422,11 @@ if __name__ == "__main__":
         host=settings.host,
         port=settings.port,
         reload=False,
+        workers=1,
+        timeout_keep_alive=65,
+        timeout_graceful_shutdown=30,
+        backlog=2048,
+        proxy_headers=True,
+        forwarded_allow_ips="*",
         log_level=settings.log_level.lower(),
     )

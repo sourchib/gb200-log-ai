@@ -50,7 +50,8 @@ class TriageStorage:
 
     def save_diagnosis(self, result: DiagnosisResult) -> None:
         xid_codes = sorted({ev.code for ev in result.xid_events})
-        short_summary = (result.executive_summary or "").strip().replace("\n", " ")[:180]
+        clean_summary = (result.executive_summary or "").replace("**", "").replace("`", "")
+        short_summary = clean_summary.strip().replace("\n", " ")[:180]
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
@@ -121,6 +122,12 @@ class TriageStorage:
             cur = conn.execute("DELETE FROM diagnoses WHERE id = ?", (diag_id,))
             conn.commit()
             return cur.rowcount > 0
+
+    def clear_all_diagnoses(self) -> int:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM diagnoses")
+            conn.commit()
+            return cur.rowcount
 
     def save_generated_bundle(self, filename: str, data: bytes) -> Path:
         safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in filename)

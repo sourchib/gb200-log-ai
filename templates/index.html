@@ -35,6 +35,10 @@
       </nav>
 
       <div class="topbar-status">
+        <div class="status-pill" id="serverHealthPill" title="Status koneksi server Uvicorn">
+          <span class="ai-dot online" id="serverHealthDot"></span>
+          <span id="serverHealthText">Server: Online</span>
+        </div>
         <div class="status-pill" id="catalogStatusPill" title="Sumber aturan XID">
           <span class="pill-label">Catalog:</span>
           <span class="pill-value" id="catalogSourceLabel">{{CATALOG_SOURCE}}</span>
@@ -147,9 +151,14 @@
                   <h2 class="panel-title">Riwayat Hasil Diagnosa</h2>
                   <p class="panel-caption">Tersimpan persisten di penyimpanan lokal server</p>
                 </div>
-                <button type="button" class="btn btn-ghost btn-sm" id="refreshHistoryBtn">
-                  ↻ Refresh
-                </button>
+                <div class="history-header-actions">
+                  <button type="button" class="btn btn-danger-outline btn-sm" id="clearHistoryBtn" title="Hapus semua riwayat diagnosa">
+                    🗑 Hapus Semua
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="refreshHistoryBtn">
+                    ↻ Refresh
+                  </button>
+                </div>
               </div>
               <div class="history-list" id="historyList">
                 <div class="empty-state compact">Memuat riwayat diagnosa...</div>

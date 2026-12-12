@@ -143,14 +143,16 @@ python -m unittest discover -s tests -v
 
 Pastikan semua test berstatus `ok` (`Ran 9 tests ... OK`).
 
-### Langkah 4: Menjalankan Aplikasi di Windows
-Untuk menjalankan server FastAPI + Uvicorn (SQLite langsung aktif di `data\triage_history.db`):
+### Langkah 4: Menjalankan Aplikasi di Windows (Anti-Disconnect & Auto-Restart)
+Secara bawaan Uvicorn menutup koneksi HTTP idle setelah 5 detik (`--timeout-keep-alive 5`). Selain itu, **jangan jalankan `uvicorn main:app --reload` tanpa `--reload-exclude "data/*"`**, karena penulisan database SQLite (`data\triage_history.db*`) atau hasil generate log di `data\` akan memicu reloader dan menghentikan/memutus web server saat proses berlangsung. Pada Windows CMD/PowerShell, mode *QuickEdit* atau terminal yang tertutup juga dapat membekukan/menghentikan proses server.
+
+Gunakan **`run_forever.py`** (atau klik dua kali `deploy\windows\start_gb200_triage.bat`) yang sudah mengatur `--timeout-keep-alive 65`, menonaktifkan freeze *QuickEdit* Windows, dan otomatis me-restart Uvicorn jika berhenti:
 
 ```powershell
-uvicorn main:app --host 0.0.0.0 --port 8000
+python run_forever.py
 ```
 
-Atau langsung via Python:
+Atau langsung menjalankan `main.py` (sudah terkonfigurasi `timeout_keep_alive=65`):
 
 ```powershell
 python main.py
@@ -158,19 +160,25 @@ python main.py
 
 Setelah server berjalan:
 1. Buka browser dan akses: **`http://localhost:8000`**
-2. Cek healthcheck API: **`http://localhost:8000/health`**
+2. Cek indikator **Server: Online** di pojok kanan atas UI (melakukan heartbeat otomatis ke `/health` setiap 25 detik).
 3. Klik **"Uji Sample GB200"** di panel kiri untuk menguji ekstraksi bundle `.tar.gz`, masking IP/MAC, bitmask decode `XID 149/145`, pencocokan `XID Parsing Policy`, dan penyimpanan ke SQLite **Riwayat Hasil Diagnosa**.
 4. Buka tab **"Live Log Generator & Chatbot"** untuk mencoba generator log *live time* dan Chatbot AI (jika `GEMINI_API_KEY` belum diisi, Chatbot otomatis menggunakan engine fallback lokal berbasis `Xid-Catalog.xlsx`).
 5. Untuk mengisi `GEMINI_API_KEY` tanpa restart server, klik tombol **"AI Config"** di pojok kanan atas UI.
 
-### Langkah 5: Menjalankan Sebagai Background Service di Windows (Production)
-Karena SQLite paling optimal dijalankan dengan 1 proses writer atau WAL mode pada satu host Windows, jalankan dengan `--workers 1` (default) agar tidak ada contention file lock di Windows:
+### Langkah 5: Menjalankan Otomatis di Background Windows (Service / Startup)
+Agar server tetap hidup terus-menerus meskipun terminal ditutup, user logout, atau komputer restart:
 
-**Opsi A — Menggunakan NSSM (Non-Sucking Service Manager, direkomendasikan):**
+**Opsi A — Script Otomatis Task Scheduler (1 Perintah PowerShell Administrator, tanpa tool tambahan):**
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deploy\windows\install_windows_task.ps1
+```
+Script ini otomatis mendaftarkan `NVIDIA_GB200_Log_Triage` agar berjalan di background saat Windows startup menggunakan `pythonw.exe run_forever.py` dengan auto-restart tanpa batas waktu.
+
+**Opsi B — Menggunakan NSSM (Non-Sucking Service Manager):**
 1. Unduh [NSSM](https://nssm.cc/download) dan ekstrak `nssm.exe` (misal ke `C:\Tools\nssm.exe`).
 2. Jalankan PowerShell sebagai **Administrator**:
    ```powershell
-   nssm install GB200Triage "C:\Apps\log-analis\.venv\Scripts\python.exe" "-m uvicorn main:app --host 0.0.0.0 --port 8000"
+   nssm install GB200Triage "C:\Apps\log-analis\.venv\Scripts\python.exe" "C:\Apps\log-analis\run_forever.py"
    nssm set GB200Triage AppDirectory "C:\Apps\log-analis"
    nssm set GB200Triage AppStdout "C:\Apps\log-analis\data\service_stdout.log"
    nssm set GB200Triage AppStderr "C:\Apps\log-analis\data\service_stderr.log"
@@ -180,15 +188,6 @@ Karena SQLite paling optimal dijalankan dengan 1 proses writer atau WAL mode pad
    ```powershell
    New-NetFirewallRule -DisplayName "NVIDIA GB200 Triage 8000" -Direction Inbound -LocalPort 8000 -Protocol TCP -Action Allow
    ```
-
-**Opsi B — Menggunakan Windows Task Scheduler (tanpa tool tambahan):**
-1. Buka **Task Scheduler** → **Create Task**.
-2. Tab **General**: beri nama `GB200Triage`, pilih **Run whether user is logged on or not**.
-3. Tab **Triggers**: tambahkan trigger **At startup**.
-4. Tab **Actions**:
-   - Program/script: `C:\Apps\log-analis\.venv\Scripts\python.exe`
-   - Add arguments: `-m uvicorn main:app --host 0.0.0.0 --port 8000`
-   - Start in: `C:\Apps\log-analis`
 
 ### Backup & Reset Database SQLite di Windows
 - Lokasi database: `data\triage_history.db`.

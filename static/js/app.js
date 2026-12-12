@@ -424,19 +424,38 @@
     });
   }
 
+  function clearActiveDiagnosisView() {
+    state.currentDiagnosis = null;
+    state.selectedExcerpts.clear();
+    updateChatContextBanner();
+    $("diagnosisContent").hidden = true;
+    $("diagnosisEmpty").hidden = false;
+    $("diagnosisError").hidden = true;
+    $("sendToChatBtn").disabled = true;
+    $("exportDiagJsonBtn").disabled = true;
+    $("diagTitle").textContent = "Hasil Analisa & Triase GB200";
+    $("diagMeta").innerHTML = `<span class="meta-chip">Belum ada analisa aktif</span>`;
+  }
+
   // History
   async function loadHistory() {
     const list = $("historyList");
+    const clearAllBtn = $("clearHistoryBtn");
     try {
       const resp = await fetch("/api/history");
       const items = await resp.json();
+      if (clearAllBtn) clearAllBtn.disabled = !items.length;
       if (!items.length) {
         list.innerHTML = `<div class="empty-state compact">Belum ada riwayat hasil diagnosa.</div>`;
         return;
       }
       list.innerHTML = items
         .map(
-          (item) => `
+          (item) => {
+            const cleanSummary = String(item.executive_summary_short || "")
+              .replace(/\*\*/g, "")
+              .replace(/`/g, "");
+            return `
         <div class="history-item ${state.currentDiagnosis?.id === item.id ? "active" : ""}" data-id="${escapeHtml(item.id)}">
           <div class="history-main">
             <div class="history-top">
@@ -444,13 +463,14 @@
               <span class="history-rack">${escapeHtml(item.rack_identity)}</span>
               ${item.xid_codes.map((c) => `<span class="badge cat-badge">XID ${c}</span>`).join("")}
             </div>
-            <div class="history-sub">${escapeHtml(item.executive_summary_short)}</div>
+            <div class="history-sub">${escapeHtml(cleanSummary)}</div>
           </div>
           <div class="history-right">
             <span class="history-time">${escapeHtml(item.created_at.replace("T", " ").replace("Z", ""))}</span>
-            <button type="button" class="btn-text-danger hist-del" data-del="${escapeHtml(item.id)}" title="Hapus">✕</button>
+            <button type="button" class="btn-delete-item hist-del" data-del="${escapeHtml(item.id)}" title="Hapus hasil diagnosa ini">🗑 Hapus</button>
           </div>
-        </div>`
+        </div>`;
+          }
         )
         .join("");
 
@@ -471,10 +491,22 @@
         btn.addEventListener("click", async (e) => {
           e.stopPropagation();
           const id = btn.dataset.del;
-          const res = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" });
-          if (res.ok) {
-            showToast("Riwayat dihapus.", "info");
-            loadHistory();
+          btn.disabled = true;
+          try {
+            const res = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" });
+            if (res.ok) {
+              if (state.currentDiagnosis?.id === id) {
+                clearActiveDiagnosisView();
+              }
+              showToast("Riwayat diagnosa dihapus.", "info");
+              loadHistory();
+            } else {
+              showToast("Gagal menghapus riwayat diagnosa.", "error");
+              btn.disabled = false;
+            }
+          } catch (_) {
+            showToast("Koneksi server terputus saat menghapus riwayat.", "error");
+            btn.disabled = false;
           }
         });
       });
@@ -484,6 +516,22 @@
   }
 
   $("refreshHistoryBtn").addEventListener("click", loadHistory);
+
+  $("clearHistoryBtn").addEventListener("click", async () => {
+    if (!confirm("Hapus seluruh riwayat hasil diagnosa yang tersimpan?")) return;
+    const btn = $("clearHistoryBtn");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/history", { method: "DELETE" });
+      const data = await parseApiResponse(res);
+      clearActiveDiagnosisView();
+      loadHistory();
+      showToast(`Semua riwayat dihapus (${data.deleted_count || 0} item).`, "info");
+    } catch (err) {
+      showToast(err.message || "Gagal menghapus semua riwayat.", "error");
+      btn.disabled = false;
+    }
+  });
 
   // Triage Actions
   async function runAnalyze() {
@@ -687,7 +735,7 @@
       a.download = `gb200_live_${buildGeneratorPayload().rack_identity}.tar.gz`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast("Bundle .tar.gz berhasil diunduh & disimpan ke data/generated.", "success");
+      showToast("Bundle .tar.gz berhasil digenerate & diunduh.", "success");
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -857,8 +905,23 @@
     }
   });
 
+  // Server Heartbeat (keep-alive + connection indicator)
+  async function checkServerHealth() {
+    try {
+      const resp = await fetch("/health", { cache: "no-store" });
+      if (!resp.ok) throw new Error("Unhealthy");
+      $("serverHealthDot").className = "ai-dot online";
+      $("serverHealthText").textContent = "Server: Online";
+    } catch (_) {
+      $("serverHealthDot").className = "ai-dot offline";
+      $("serverHealthText").textContent = "Server: Reconnecting...";
+    }
+  }
+
   // Init
   loadScenarios();
   loadHistory();
   refreshAiConfig();
+  checkServerHealth();
+  setInterval(checkServerHealth, 25000);
 })();
