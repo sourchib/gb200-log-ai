@@ -410,7 +410,7 @@ async def answer_chatbot(
     custom_context: str,
     history: List[ChatMessage],
 ) -> ChatResponse:
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
     mentioned_xids = [int(m) for m in re.findall(r"\bxid\s*#?(\d{1,4})\b", question.lower())]
     diag_xids = sorted({ev.code for ev in diagnosis.xid_events}) if diagnosis else []
     ref_xids = sorted(set(mentioned_xids or diag_xids))

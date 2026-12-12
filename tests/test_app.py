@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -244,6 +245,45 @@ class TestFastAPIEndpoints(unittest.TestCase):
             self.assertEqual(items[0].executive_summary_short, "Summary test")
             self.assertEqual(tmp_store.clear_all_diagnoses(), 1)
             self.assertEqual(len(tmp_store.list_history()), 0)
+
+    def test_live_generator_uses_local_today_date_and_filter_date_works(self) -> None:
+        local_now = datetime.now().astimezone()
+        today_iso = local_now.strftime("%Y-%m-%d")
+        today_ipmi = local_now.strftime("%m/%d/%Y")
+        yesterday_iso = (local_now - timedelta(days=1)).strftime("%Y-%m-%d")
+
+        gen = generate_live_gb200_logs(
+            GenerateLogRequest(
+                rack_identity="CGK3A-RACK04-TRAY02",
+                scenario="nvlink5_si_disruption",
+            )
+        )
+        self.assertTrue(gen.generated_at.startswith(today_iso))
+        self.assertIn(today_iso, gen.files["dmesg_xid.log"])
+        self.assertIn(today_ipmi, gen.files["bmc_ipmi_sel.log"])
+
+        mixed_log = (
+            f"{yesterday_iso}T08:00:00+07:00 node01 kernel: NVRM: Xid (PCI:0000:08:00.0): 79, Old day fault\n"
+            f"{today_iso}T10:00:00+07:00 node01 kernel: NVRM: Xid (PCI:0000:08:00.0): 48, Today DBE\n"
+            "GPU0_Core_Temp | 74.0 degrees C | ok\n"
+        ).encode("utf-8")
+
+        r_up = self.client.post(
+            "/api/triage/analyze",
+            files=[("files", ("mixed_dmesg.log", mixed_log, "text/plain"))],
+            data={
+                "rack_identity": "CGK3A-RACK04-TRAY02",
+                "disable_redaction": "false",
+                "filter_date": "today",
+            },
+        )
+        self.assertEqual(r_up.status_code, 200)
+        res = r_up.json()
+        self.assertEqual(res["filter_date"], today_iso)
+        codes = [e["code"] for e in res["xid_events"]]
+        self.assertEqual(codes, [48])
+        self.assertEqual(len(res["sdr_readings"]), 1)
+        self.client.delete(f"/api/history/{res['id']}")
 
 
 if __name__ == "__main__":

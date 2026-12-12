@@ -23,12 +23,15 @@ SCENARIOS: Dict[str, str] = {
 
 
 def _live_ts(offset_sec: int = 0) -> str:
-    dt = datetime.now(timezone.utc) + timedelta(seconds=offset_sec)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    dt = datetime.now().astimezone() + timedelta(seconds=offset_sec)
+    ms = f"{dt.microsecond // 1000:03d}"
+    tz_raw = dt.strftime("%z")  # e.g. +0700
+    tz_fmt = f"{tz_raw[:3]}:{tz_raw[3:]}" if len(tz_raw) == 5 else "Z"
+    return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{ms}{tz_fmt}"
 
 
 def _ipmi_date_time(offset_sec: int = 0) -> Tuple[str, str]:
-    dt = datetime.now(timezone.utc) + timedelta(seconds=offset_sec)
+    dt = datetime.now().astimezone() + timedelta(seconds=offset_sec)
     return dt.strftime("%m/%d/%Y"), dt.strftime("%H:%M:%S")
 
 

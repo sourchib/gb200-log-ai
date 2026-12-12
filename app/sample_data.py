@@ -10,7 +10,10 @@ from typing import List, Tuple
 
 def build_sample_gb200_bundle(rack_identity: str = "CGK3A-RACK04-TRAY02") -> List[Tuple[str, bytes]]:
     """Build an in-memory .tar.gz GB200 log bundle with onekeylog, nvidia-bug-report, SEL, SDR, and XIDs."""
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    local_now = datetime.now().astimezone()
+    now = local_now.isoformat(timespec="seconds")
+    sel_date = local_now.strftime("%m/%d/%Y")
+    sel_time = local_now.strftime("%H:%M:%S")
 
     dmesg_xid = f"""{now} {rack_identity} kernel: NVRM: loading NVIDIA UNIX Open Kernel Module for aarch64  575.51.03
 {now} {rack_identity} kernel: NVRM: Xid (PCI:0000:08:00.0): 149 NETIR_LINK_EVT Fatal XC0 Injected0 link 4 (0x00400011 0x00000000 0x00000001 0x00000000 0x00000000 0x00000000 0x00000000)
@@ -52,9 +55,9 @@ Leak_Sensor=DRY
 PSU_Shelf_Status=OK (Redundant 6+6 Active)
 """
 
-    bmc_sel = f"""0x00A1 | 12/12/2026 | 09:20:11 | System Event | NVLink_Port_04 | Link Down Asserted | Critical
-0x00A2 | 12/12/2026 | 09:20:12 | GPU Subsystem | GPU0_Fault_Pin | GPU Recovery Drain and Reset | Asserted
-0x00A3 | 12/12/2026 | 09:20:15 | Cooling Unit | Coolant_Inlet | Nominal Operating Range | Deasserted
+    bmc_sel = f"""0x00A1 | {sel_date} | {sel_time} | System Event | NVLink_Port_04 | Link Down Asserted | Critical
+0x00A2 | {sel_date} | {sel_time} | GPU Subsystem | GPU0_Fault_Pin | GPU Recovery Drain and Reset | Asserted
+0x00A3 | {sel_date} | {sel_time} | Cooling Unit | Coolant_Inlet | Nominal Operating Range | Deasserted
 """
 
     sdr_log = """GPU0_Core_Temp   | 74.5 degrees C | ok

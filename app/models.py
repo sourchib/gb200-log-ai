@@ -132,6 +132,7 @@ class DiagnosisResult(BaseModel):
     ai_mode: str = "local_fallback"  # gemini_api | local_fallback
     ai_model: str = ""
     catalog_source: str = "xlsx"
+    filter_date: Optional[str] = None
     redaction: RedactionStats = Field(default_factory=RedactionStats)
     executive_summary: str
     root_cause_diagnosis: str

@@ -53,6 +53,20 @@
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
+  function todayLocalYmd(d = new Date()) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function formatLocalIso(d = new Date()) {
+    const pad = (n) => String(n).padStart(2, "0");
+    const offMin = -d.getTimezoneOffset();
+    const sign = offMin >= 0 ? "+" : "-";
+    const abs = Math.abs(offMin);
+    const tz = `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+    return `${todayLocalYmd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${tz}`;
+  }
+
   async function parseApiResponse(resp) {
     const raw = await resp.text();
     let data = null;
@@ -227,6 +241,7 @@
       <span class="meta-chip">${xidEvents.length} XID</span>
       <span class="meta-chip">${selEvents.length} SEL • ${sdrReadings.length} SDR</span>
       <span class="meta-chip">AI: ${escapeHtml(diag.ai_mode || "local_fallback")} (${escapeHtml(diag.ai_model || "-")})</span>
+      ${diag.filter_date ? `<span class="meta-chip">Filter Tanggal: ${escapeHtml(diag.filter_date)}</span>` : ""}
     `;
 
     const redText = diag.redaction?.redaction_enabled
@@ -561,6 +576,9 @@
       fd.append("local_paths", localPaths);
       fd.append("rack_identity", $("rackIdentityInput").value.trim() || "CGK3A-RACK04-TRAY02");
       fd.append("disable_redaction", String($("disableRedactionChk").checked));
+      if ($("filterTodayChk").checked) {
+        fd.append("filter_date", $("filterDateInput").value || todayLocalYmd());
+      }
 
       const resp = await fetch("/api/triage/analyze", {
         method: "POST",
@@ -646,10 +664,19 @@
 
   // Live Log Generator
   function tickClock() {
-    $("liveClockText").textContent = new Date().toISOString();
+    $("liveClockText").textContent = formatLocalIso();
   }
   setInterval(tickClock, 1000);
   tickClock();
+
+  // Today Date Filter Control
+  $("filterDateInput").value = todayLocalYmd();
+  $("filterTodayChk").addEventListener("change", () => {
+    $("filterDateInput").disabled = !$("filterTodayChk").checked;
+    if ($("filterTodayChk").checked && !$("filterDateInput").value) {
+      $("filterDateInput").value = todayLocalYmd();
+    }
+  });
 
   async function loadScenarios() {
     try {

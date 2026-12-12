@@ -9,6 +9,7 @@ import lzma
 import re
 import tarfile
 import zipfile
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Dict, List, Optional, Tuple
 
@@ -664,11 +665,63 @@ def parse_highlights(content: str) -> Tuple[List[str], List[str]]:
     return bug_hl, onekey_hl
 
 
+ANY_DATE_RE = re.compile(
+    r"(?:(?<![0-9])\d{4}[-/]\d{2}[-/]\d{2}(?![0-9])|(?<![0-9])\d{2}[-/]\d{2}[-/]\d{4}(?![0-9])|"
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\b)",
+    re.IGNORECASE,
+)
+
+
+def normalize_filter_date(raw_date: Optional[str]) -> Optional[str]:
+    """Normalize 'today' or 'YYYY-MM-DD' into canonical YYYY-MM-DD using local date."""
+    if not raw_date:
+        return None
+    val = raw_date.strip().lower()
+    if not val:
+        return None
+    if val in ("today", "hari_ini"):
+        return datetime.now().astimezone().strftime("%Y-%m-%d")
+    try:
+        dt = datetime.strptime(val, "%Y-%m-%d")
+        return dt.strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def _filter_text_by_date(text: str, filter_date: str) -> str:
+    """Keep lines matching filter_date (YYYY-MM-DD / MM/DD/YYYY / syslog Mon DD) plus dateless SDR/context lines."""
+    dt = datetime.strptime(filter_date, "%Y-%m-%d")
+    yyyy, mm, dd = filter_date.split("-")
+    mon_abbr = dt.strftime("%b")
+    day_int = str(int(dd))
+
+    target_re = re.compile(
+        rf"(?:(?<![0-9]){yyyy}[-/]{mm}[-/]{dd}(?![0-9])|(?<![0-9]){mm}/{dd}/{yyyy}(?![0-9])|(?<![0-9]){dd}[-/]{mm}[-/]{yyyy}(?![0-9])|"
+        rf"\b{mon_abbr}\s+{day_int}(?![0-9]))",
+        re.IGNORECASE,
+    )
+
+    kept: List[str] = []
+    in_matching_block = False
+    for line in text.splitlines():
+        if target_re.search(line):
+            kept.append(line)
+            in_matching_block = True
+        elif ANY_DATE_RE.search(line):
+            in_matching_block = False
+        else:
+            if in_matching_block or SDR_PIPE_RE.match(line):
+                kept.append(line)
+    return "\n".join(kept)
+
+
 def parse_all_logs(
     raw_inputs: List[Tuple[str, bytes]],
     disable_redaction: bool = False,
+    filter_date: Optional[str] = None,
 ) -> Dict[str, object]:
     """Extract, redact, classify, and parse all uploaded/collected log files."""
+    resolved_date = normalize_filter_date(filter_date)
     extracted = extract_files_universally(raw_inputs)
 
     total_redaction = RedactionStats(redaction_enabled=not disable_redaction)
@@ -682,6 +735,8 @@ def parse_all_logs(
     excerpts: List[Dict[str, str]] = []
 
     for rel_path, text in extracted:
+        if resolved_date:
+            text = _filter_text_by_date(text, resolved_date)
         redacted_text, rstats = redact_sensitive_text(text, disable_redaction)
         total_redaction.ipv4_masked += rstats.ipv4_masked
         total_redaction.ipv6_masked += rstats.ipv6_masked
@@ -764,4 +819,5 @@ def parse_all_logs(
         "categories": all_categories,
         "redaction": total_redaction,
         "excerpts": excerpts[:25],
+        "filter_date": resolved_date,
     }

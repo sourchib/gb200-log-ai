@@ -103,6 +103,7 @@ async def _run_triage_pipeline(
     raw_inputs: List[Tuple[str, bytes]],
     rack_identity: str,
     disable_redaction: bool,
+    filter_date: Optional[str] = None,
 ) -> DiagnosisResult:
     if not raw_inputs:
         raise HTTPException(
@@ -112,7 +113,7 @@ async def _run_triage_pipeline(
 
     try:
         parsed = await anyio.to_thread.run_sync(
-            parse_all_logs, raw_inputs, disable_redaction
+            parse_all_logs, raw_inputs, disable_redaction, filter_date
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -182,16 +183,18 @@ async def _run_triage_pipeline(
         excerpts=excerpts,
     )
 
-    diag_id = f"diag-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    local_now = datetime.now().astimezone()
+    diag_id = f"diag-{local_now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     result = DiagnosisResult(
         id=diag_id,
-        created_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        created_at=local_now.isoformat(timespec="seconds"),
         rack_identity=rack_identity or settings.default_rack_identity,
         overall_severity=overall_sev,
         categories=parsed["categories"],  # type: ignore[arg-type]
         ai_mode=ai_mode,
         ai_model=ai_model,
         catalog_source=catalog_engine.source,
+        filter_date=parsed.get("filter_date"),  # type: ignore[arg-type]
         redaction=parsed["redaction"],  # type: ignore[arg-type]
         executive_summary=exec_summary,
         root_cause_diagnosis=rc_diag,
@@ -267,6 +270,7 @@ async def analyze_logs(
     local_paths: str = Form(default=""),
     rack_identity: str = Form(default=settings.default_rack_identity),
     disable_redaction: bool = Form(default=False),
+    filter_date: str = Form(default=""),
 ) -> DiagnosisResult:
     raw_inputs: List[Tuple[str, bytes]] = []
     total_bytes = 0
@@ -302,6 +306,7 @@ async def analyze_logs(
         raw_inputs=raw_inputs,
         rack_identity=rack_identity.strip() or settings.default_rack_identity,
         disable_redaction=disable_redaction,
+        filter_date=filter_date.strip() or None,
     )
 
 
@@ -328,6 +333,7 @@ async def analyze_text_logs(
         raise HTTPException(status_code=400, detail="Payload 'files' tidak boleh kosong.")
     rack = str(payload.get("rack_identity") or settings.default_rack_identity).strip()
     disable_redaction = bool(payload.get("disable_redaction", False))
+    filter_date_val = str(payload.get("filter_date") or "").strip() or None
     raw_inputs: List[Tuple[str, bytes]] = [
         (str(name), str(content).encode("utf-8"))
         for name, content in files_map.items()
@@ -336,6 +342,7 @@ async def analyze_text_logs(
         raw_inputs=raw_inputs,
         rack_identity=rack,
         disable_redaction=disable_redaction,
+        filter_date=filter_date_val,
     )
 
 
