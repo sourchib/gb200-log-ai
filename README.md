@@ -117,7 +117,7 @@ LOG_LEVEL=INFO
 
 # Opsional: isi Gemini API Key (bisa juga diisi langsung melalui tombol "AI Config" di UI)
 GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash
 
 # Penyimpanan SQLite & Katalog
 DATA_DIR=.\data

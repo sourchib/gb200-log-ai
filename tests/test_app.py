@@ -188,7 +188,7 @@ class TestFastAPIEndpoints(unittest.TestCase):
     def test_ai_config_override_and_clear(self) -> None:
         r1 = self.client.post(
             "/api/config/ai",
-            json={"api_key": "test-dummy-key-123456", "model": "gemini-2.5-pro"},
+            json={"api_key": "test-dummy-key-123456", "model": "gemini-3.5-flash-lite"},
         )
         self.assertEqual(r1.status_code, 200)
         self.assertTrue(r1.json()["configured"])

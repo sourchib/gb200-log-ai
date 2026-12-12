@@ -24,9 +24,11 @@ from app.models import (
 from app.xid_catalog import catalog_engine
 
 AVAILABLE_GEMINI_MODELS = [
-    "gemini-2.5-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-3.1-pro-preview",
     "gemini-2.5-pro",
-    "gemini-2.0-flash",
 ]
 
 
@@ -38,20 +40,20 @@ async def _call_gemini(
 ) -> Optional[Tuple[str, str]]:
     """Call Gemini REST API asynchronously; return (text, model) or None on fallback."""
     api_key = runtime_ai_config.active_api_key
-    model = runtime_ai_config.active_model
+    primary_model = runtime_ai_config.active_model
     if not api_key:
         return None
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent"
-    )
+    candidate_models = [primary_model]
+    if primary_model != "gemini-3.5-flash-lite":
+        candidate_models.append("gemini-3.5-flash-lite")
+
     payload: Dict[str, Any] = {
         "system_instruction": {"parts": [{"text": system_instruction}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {
             "temperature": temperature,
-            "maxOutputTokens": 2048,
+            "maxOutputTokens": 4096,
         },
     }
     if json_mode:
@@ -59,28 +61,43 @@ async def _call_gemini(
 
     try:
         async with httpx.AsyncClient(timeout=settings.gemini_timeout_sec) as client:
-            resp = await client.post(
-                url,
-                headers={
-                    "Content-Type": "application/json",
-                    "x-goog-api-key": api_key,
-                },
-                json=payload,
-            )
-            if resp.status_code != 200:
-                logger.warning(
-                    f"Gemini API returned status {resp.status_code}; falling back locally."
+            for idx, model in enumerate(candidate_models):
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{model}:generateContent"
                 )
-                return None
-            data = resp.json()
-            candidates = data.get("candidates") or []
-            if not candidates:
-                return None
-            parts = candidates[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts).strip()
-            if not text:
-                return None
-            return text, model
+                resp = await client.post(
+                    url,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": api_key,
+                    },
+                    json=payload,
+                )
+                if resp.status_code == 404 and idx + 1 < len(candidate_models):
+                    logger.warning(
+                        f"Gemini model {model} returned 404; retrying with {candidate_models[idx + 1]}."
+                    )
+                    continue
+                if resp.status_code != 200:
+                    logger.warning(
+                        f"Gemini API returned status {resp.status_code}; falling back locally."
+                    )
+                    return None
+                data = resp.json()
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    return None
+                parts = candidates[0].get("content", {}).get("parts", [])
+                text = "".join(
+                    p.get("text", "") for p in parts if not p.get("thought")
+                ).strip()
+                if not text:
+                    text = "".join(p.get("text", "") for p in parts).strip()
+                if not text:
+                    return None
+                return text, model
+            return None
     except Exception as exc:
         logger.warning(f"Gemini API unreachable ({exc}); using local fallback.")
         return None
