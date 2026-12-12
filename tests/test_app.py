@@ -185,6 +185,27 @@ class TestFastAPIEndpoints(unittest.TestCase):
         self.assertEqual(res["policy_matches"][0]["sub_category"], "Row Remapping Pass")
         self.client.delete(f"/api/history/{res['id']}")
 
+    def test_large_nvidia_bug_report_preserves_middle_xids(self) -> None:
+        padding = ("2026-12-12T10:00:00Z host info: normal telemetry line\n" * 9000)
+        huge_log = (
+            padding
+            + "2026-12-12T10:01:00Z host kernel: NVRM: Xid (PCI:0000:08:00.0): 48, DBE\n"
+            + "2026-12-12T10:01:01Z host kernel: NVRM: Xid (PCI:0000:08:00.0): 63, Row remap\n"
+            + "2026-12-12T10:01:02Z host kernel: NVRM: Xid (PCI:0000:08:00.0): 94, Contained\n"
+            + padding
+        ).encode("utf-8")
+        r_up = self.client.post(
+            "/api/triage/analyze",
+            files=[("files", ("nvidia-bug-report.log", huge_log, "text/plain"))],
+            data={"rack_identity": "CGK3A-RACK04-TRAY02", "disable_redaction": "false"},
+        )
+        self.assertEqual(r_up.status_code, 200)
+        res = r_up.json()
+        xid_codes = {e["code"] for e in res["xid_events"]}
+        self.assertTrue({48, 63, 94}.issubset(xid_codes))
+        self.assertEqual(res["policy_matches"][0]["sub_category"], "Row Remapping Pass")
+        self.client.delete(f"/api/history/{res['id']}")
+
     def test_ai_config_override_and_clear(self) -> None:
         r1 = self.client.post(
             "/api/config/ai",

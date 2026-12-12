@@ -94,10 +94,38 @@ SEL_LINE_RE = re.compile(
 
 # IPMI SDR patterns
 SDR_PIPE_RE = re.compile(
-    r"^\s*(?P<name>[A-Za-z0-9_.\-\s]{2,45}?)\s*\|\s*"
+    r"^\s*(?P<name>[^|\n]{2,55}?)\s*\|\s*"
     r"(?P<reading>[-+]?\d+(?:\.\d+)?)\s*(?P<unit>degrees\s*C|C|F|Watts|W|RPM|Volts|V|Amps|A|LPM|%|kPa)?\s*\|\s*"
     r"(?P<status>ok|nc|cr|nr|lnc|lcr|lnr|unc|ucr|unr|ns|warning|critical|fault)\b(?P<extra>[^\n]*)",
     re.IGNORECASE,
+)
+
+PATTERNS_BUG_RE = re.compile(
+    r"(Driver Version|CUDA Version|VBIOS Version|Product Name|GPU Recovery Action|"
+    r"Row Remapping|Pending\s*:\s*Yes|Uncorrectable|SRAM Threshold|PCIe.*Link|"
+    r"NVLink.*Inactive|Fabric State)",
+    re.IGNORECASE,
+)
+PATTERNS_ONEKEY_RE = re.compile(
+    r"(BMC Firmware|SBIOS|NVSwitch|CDU|Leak|Manifold|PSU|VRD|C2C|Tray Serial|"
+    r"Chassis|CRITICAL|FAULT|ERROR)",
+    re.IGNORECASE,
+)
+SNIPPET_PRIORITY_RE = re.compile(
+    r"(xid|critical|fatal|error|fault|cr\b|unc\b|recovery|remapping|"
+    r"nvlink|netir|rlw_|tlw_|saw_mvb|pcie|aer|coolant|throttl)",
+    re.IGNORECASE,
+)
+HIGH_VALUE_MEMBER_RE = re.compile(
+    r"(xid|dmesg|syslog|messages|kern|nvidia|bug-report|onekey|sel|sdr|ipmi|"
+    r"bmc|nvlink|pcie|ecc|ras|health|log|txt|out|csv|json)",
+    re.IGNORECASE,
+)
+SKIP_BINARY_EXTS = (
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp",
+    ".pdf", ".so", ".dll", ".exe", ".bin", ".img", ".iso",
+    ".pyc", ".pyo", ".o", ".a", ".lib", ".whl", ".woff", ".woff2",
+    ".ttf", ".mp4", ".avi", ".mov", ".db", ".sqlite",
 )
 
 
@@ -163,24 +191,59 @@ def _decode_bytes(raw: bytes) -> str:
         return raw.decode("latin-1", errors="replace")
 
 
+def _compact_large_text(text: str, max_chars: int) -> str:
+    """Keep head, tail, and all fault/XID/SEL/SDR lines when a log file exceeds max_chars."""
+    if len(text) <= max_chars:
+        return text
+
+    head_budget = min(40_000, max_chars // 5)
+    tail_budget = min(60_000, max_chars // 4)
+    mid_budget = max_chars - head_budget - tail_budget
+
+    head = text[:head_budget]
+    tail = text[-tail_budget:]
+    middle = text[head_budget:-tail_budget]
+
+    kept_lines: List[str] = []
+    used = 0
+    for ln in middle.splitlines():
+        if SNIPPET_PRIORITY_RE.search(ln) or "|" in ln:
+            ln_len = len(ln) + 1
+            if used + ln_len > mid_budget:
+                break
+            kept_lines.append(ln)
+            used += ln_len
+
+    mid_block = "\n".join(kept_lines)
+    return (
+        f"{head}\n"
+        f"... [COMPACTED LARGE LOG: {len(text)} chars -> preserved relevant fault/XID/SEL/SDR lines] ...\n"
+        f"{mid_block}\n"
+        f"... [TAIL] ...\n"
+        f"{tail}"
+    )
+
+
 class ExtractionGuard:
     """Tracks extracted file count and byte budget to mitigate zip bombs."""
 
     def __init__(self) -> None:
         self.total_bytes = 0
         self.total_files = 0
+        self.limit_reached = False
+
+    def can_accept(self, size: int) -> bool:
+        if self.total_files >= settings.max_extracted_files:
+            self.limit_reached = True
+            return False
+        if size > 0 and (self.total_bytes + size) > settings.max_extracted_bytes and self.total_files > 0:
+            self.limit_reached = True
+            return False
+        return True
 
     def consume(self, size: int) -> None:
         self.total_files += 1
         self.total_bytes += max(0, size)
-        if self.total_files > settings.max_extracted_files:
-            raise ValueError(
-                f"Melebihi batas maksimum {settings.max_extracted_files} file saat ekstraksi arsip."
-            )
-        if self.total_bytes > settings.max_extracted_bytes:
-            raise ValueError(
-                f"Melebihi batas maksimum {settings.max_extracted_bytes // (1024 * 1024)} MB saat ekstraksi arsip."
-            )
 
 
 def _detect_archive_kind(filename: str, raw: bytes) -> str:
@@ -228,6 +291,10 @@ def extract_files_universally(
 
     def _process(rel_path: str, raw: bytes, depth: int) -> None:
         safe_path = sanitize_relative_path(rel_path) or "uploaded_log"
+        lower_path = safe_path.lower()
+        if lower_path.endswith(SKIP_BINARY_EXTS):
+            return
+
         kind = _detect_archive_kind(safe_path, raw)
 
         if kind != "plain" and depth < settings.max_archive_depth:
@@ -242,21 +309,25 @@ def extract_files_universally(
                     with tarfile.open(
                         fileobj=io.BytesIO(raw), mode=mode_map[kind]
                     ) as tf:
-                        for member in tf.getmembers():
-                            if not member.isfile():
-                                continue
-                            if member.issym() or member.islnk():
-                                continue
+                        members = [
+                            m for m in tf.getmembers()
+                            if m.isfile() and not (m.issym() or m.islnk())
+                        ]
+                        members.sort(
+                            key=lambda m: (0 if HIGH_VALUE_MEMBER_RE.search(m.name) else 1, m.size)
+                        )
+                        for member in members:
                             sub_safe = sanitize_relative_path(member.name)
-                            if not sub_safe:
+                            if not sub_safe or sub_safe.lower().endswith(SKIP_BINARY_EXTS):
                                 continue
-                            guard.consume(member.size)
+                            if not guard.can_accept(member.size):
+                                break
                             fobj = tf.extractfile(member)
                             if fobj is None:
                                 continue
-                            sub_raw = fobj.read(settings.max_extracted_bytes + 1)
-                            if len(sub_raw) > settings.max_extracted_bytes:
-                                raise ValueError("Anggota arsip melebihi batas ukuran.")
+                            sub_raw = fobj.read(min(member.size, 64 * 1024 * 1024) + 1)
+                            if len(sub_raw) > 64 * 1024 * 1024:
+                                sub_raw = sub_raw[: 64 * 1024 * 1024]
                             _process(f"{safe_path}/{sub_safe}", sub_raw, depth + 1)
                     return
                 except tarfile.TarError:
@@ -265,14 +336,18 @@ def extract_files_universally(
             if kind == "zip":
                 try:
                     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                        for info in zf.infolist():
-                            if info.is_dir():
-                                continue
+                        infos = [i for i in zf.infolist() if not i.is_dir()]
+                        infos.sort(
+                            key=lambda i: (0 if HIGH_VALUE_MEMBER_RE.search(i.filename) else 1, i.file_size)
+                        )
+                        for info in infos:
                             sub_safe = sanitize_relative_path(info.filename)
-                            if not sub_safe:
+                            if not sub_safe or sub_safe.lower().endswith(SKIP_BINARY_EXTS):
                                 continue
-                            guard.consume(info.file_size)
-                            sub_raw = zf.read(info)
+                            if not guard.can_accept(info.file_size):
+                                break
+                            with zf.open(info, "r") as zmember:
+                                sub_raw = zmember.read(64 * 1024 * 1024)
                             _process(f"{safe_path}/{sub_safe}", sub_raw, depth + 1)
                     return
                 except zipfile.BadZipFile:
@@ -286,7 +361,6 @@ def extract_files_universally(
                         decomp = bz2.decompress(raw)
                     else:
                         decomp = lzma.decompress(raw)
-                    guard.consume(len(decomp))
                     stem = re.sub(r"\.(gz|bz2|xz)$", "", safe_path, flags=re.IGNORECASE)
                     if stem == safe_path:
                         stem = f"{safe_path}_extracted"
@@ -295,22 +369,14 @@ def extract_files_universally(
                 except Exception:
                     pass
 
+        if not guard.can_accept(len(raw)):
+            return
         guard.consume(len(raw))
         if _is_likely_binary(raw):
-            results.append(
-                (
-                    safe_path,
-                    f"[BINARY FILE SKIPPED: {safe_path}, size={len(raw)} bytes]",
-                )
-            )
             return
 
         text = _decode_bytes(raw)
-        if len(text) > settings.max_text_chars_per_file:
-            text = (
-                text[: settings.max_text_chars_per_file]
-                + f"\n... [TRUNCATED after {settings.max_text_chars_per_file} chars]"
-            )
+        text = _compact_large_text(text, settings.max_text_chars_per_file)
         results.append((safe_path, text))
 
     for fname, blob in inputs:
@@ -583,25 +649,18 @@ def parse_sdr_readings(filename: str, content: str) -> List[SdrReading]:
 def parse_highlights(content: str) -> Tuple[List[str], List[str]]:
     bug_hl: List[str] = []
     onekey_hl: List[str] = []
-    patterns_bug = (
-        r"(Driver Version|CUDA Version|VBIOS Version|Product Name|GPU Recovery Action|"
-        r"Row Remapping|Pending\s*:\s*Yes|Uncorrectable|SRAM Threshold|PCIe.*Link|"
-        r"NVLink.*Inactive|Fabric State)"
-    )
-    patterns_onekey = (
-        r"(BMC Firmware|SBIOS|NVSwitch|CDU|Leak|Manifold|PSU|VRD|C2C|Tray Serial|"
-        r"Chassis|CRITICAL|FAULT|ERROR)"
-    )
     for line in content.splitlines():
         s = line.strip()
         if not s or len(s) > 260:
             continue
-        if re.search(patterns_bug, s, re.IGNORECASE) and len(bug_hl) < 12:
+        if len(bug_hl) < 12 and PATTERNS_BUG_RE.search(s):
             if s not in bug_hl:
                 bug_hl.append(s)
-        if re.search(patterns_onekey, s, re.IGNORECASE) and len(onekey_hl) < 12:
+        if len(onekey_hl) < 12 and PATTERNS_ONEKEY_RE.search(s):
             if s not in onekey_hl:
                 onekey_hl.append(s)
+        if len(bug_hl) >= 12 and len(onekey_hl) >= 12:
+            break
     return bug_hl, onekey_hl
 
 
@@ -652,7 +711,7 @@ def parse_all_logs(
         lines = redacted_text.splitlines()
         snippet_lines = [
             ln for ln in lines
-            if re.search(r"(xid|critical|fatal|error|fault|cr\b|unc\b|recovery|remapping)", ln, re.IGNORECASE)
+            if SNIPPET_PRIORITY_RE.search(ln)
         ][:20]
         if not snippet_lines:
             snippet_lines = lines[:15]
@@ -680,6 +739,13 @@ def parse_all_logs(
             }
         )
 
+    # Sort parsed_files so files with detected XID/SEL/SDR findings appear first
+    parsed_files.sort(
+        key=lambda pf: (pf.xid_count + pf.sel_count + pf.sdr_count, pf.line_count),
+        reverse=True,
+    )
+    excerpts.sort(key=lambda ex: len(ex.get("content", "")), reverse=True)
+
     if not all_categories:
         all_categories = ["ONEKEYLOG"]
 
@@ -689,7 +755,7 @@ def parse_all_logs(
     )
 
     return {
-        "files": parsed_files,
+        "files": parsed_files[:150],
         "xid_events": all_xids,
         "sel_events": all_sels,
         "sdr_readings": all_sdrs,
@@ -697,5 +763,5 @@ def parse_all_logs(
         "onekey_highlights": onekey_highlights,
         "categories": all_categories,
         "redaction": total_redaction,
-        "excerpts": excerpts,
+        "excerpts": excerpts[:25],
     }

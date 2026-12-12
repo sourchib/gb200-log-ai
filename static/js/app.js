@@ -53,6 +53,63 @@
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
+  async function parseApiResponse(resp) {
+    const raw = await resp.text();
+    let data = null;
+    try {
+      data = raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      data = null;
+    }
+    if (!resp.ok) {
+      const detail =
+        (data && (data.detail || data.message)) ||
+        (raw && raw.slice(0, 260)) ||
+        `HTTP ${resp.status} ${resp.statusText}`;
+      throw new Error(detail);
+    }
+    if (!data || typeof data !== "object") {
+      throw new Error("Respons server bukan JSON yang valid.");
+    }
+    return data;
+  }
+
+  let loadingTimer = null;
+  function setDiagnosisLoading(active, label = "Menganalisa & Triase Log GB200...") {
+    if (loadingTimer) {
+      clearInterval(loadingTimer);
+      loadingTimer = null;
+    }
+    $("diagnosisError").hidden = true;
+    if (!active) {
+      $("diagnosisLoading").hidden = true;
+      return;
+    }
+    const startMs = Date.now();
+    $("diagnosisEmpty").hidden = true;
+    $("diagnosisContent").hidden = true;
+    $("diagnosisLoading").hidden = false;
+    $("diagLoadingTitle").textContent = label;
+    $("diagLoadingSub").textContent =
+      "Mengekstrak arsip, mencocokkan Xid-Catalog.xlsx & menyusun SOP Action Taken (0s)";
+    loadingTimer = setInterval(() => {
+      const sec = Math.floor((Date.now() - startMs) / 1000);
+      $("diagLoadingSub").textContent =
+        `Mengekstrak arsip, mencocokkan Xid-Catalog.xlsx & menyusun SOP Action Taken (${sec}s)`;
+    }, 1000);
+  }
+
+  function showDiagnosisError(msg) {
+    setDiagnosisLoading(false);
+    $("diagnosisError").hidden = false;
+    $("diagErrorMsg").textContent = msg;
+    if (!state.currentDiagnosis) {
+      $("diagnosisEmpty").hidden = false;
+    } else {
+      $("diagnosisContent").hidden = false;
+    }
+  }
+
   // Tabs
   function switchTab(tabName) {
     document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -147,22 +204,29 @@
 
   // Render Diagnosis Result
   function renderDiagnosis(diag) {
+    setDiagnosisLoading(false);
+    $("diagnosisError").hidden = true;
     state.currentDiagnosis = diag;
     state.selectedExcerpts.clear();
     updateChatContextBanner();
+
+    const files = Array.isArray(diag.files) ? diag.files : [];
+    const xidEvents = Array.isArray(diag.xid_events) ? diag.xid_events : [];
+    const selEvents = Array.isArray(diag.sel_events) ? diag.sel_events : [];
+    const sdrReadings = Array.isArray(diag.sdr_readings) ? diag.sdr_readings : [];
 
     $("diagnosisEmpty").hidden = true;
     $("diagnosisContent").hidden = false;
     $("sendToChatBtn").disabled = false;
     $("exportDiagJsonBtn").disabled = false;
 
-    $("diagTitle").textContent = `Hasil Diagnosa • ${diag.rack_identity}`;
+    $("diagTitle").textContent = `Hasil Diagnosa • ${diag.rack_identity || "-"}`;
     $("diagMeta").innerHTML = `
-      <span class="meta-chip">${escapeHtml(diag.created_at)}</span>
-      <span class="meta-chip">${diag.files.length} file</span>
-      <span class="meta-chip">${diag.xid_events.length} XID</span>
-      <span class="meta-chip">${diag.sel_events.length} SEL • ${diag.sdr_readings.length} SDR</span>
-      <span class="meta-chip">AI: ${escapeHtml(diag.ai_mode)} (${escapeHtml(diag.ai_model)})</span>
+      <span class="meta-chip">${escapeHtml(diag.created_at || "-")}</span>
+      <span class="meta-chip">${files.length} file</span>
+      <span class="meta-chip">${xidEvents.length} XID</span>
+      <span class="meta-chip">${selEvents.length} SEL • ${sdrReadings.length} SDR</span>
+      <span class="meta-chip">AI: ${escapeHtml(diag.ai_mode || "local_fallback")} (${escapeHtml(diag.ai_model || "-")})</span>
     `;
 
     const redText = diag.redaction?.redaction_enabled
@@ -430,8 +494,17 @@
     }
 
     const btn = $("analyzeBtn");
+    const sampleBtn = $("testSampleBtn");
     btn.disabled = true;
+    sampleBtn.disabled = true;
     btn.textContent = "Menganalisa Log...";
+    setDiagnosisLoading(
+      true,
+      `Menganalisa ${state.queuedFiles.length || "path lokal"} berkas log...`
+    );
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
     try {
       const fd = new FormData();
       for (const f of state.queuedFiles) {
@@ -441,39 +514,65 @@
       fd.append("rack_identity", $("rackIdentityInput").value.trim() || "CGK3A-RACK04-TRAY02");
       fd.append("disable_redaction", String($("disableRedactionChk").checked));
 
-      const resp = await fetch("/api/triage/analyze", { method: "POST", body: fd });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Analisa gagal");
+      const resp = await fetch("/api/triage/analyze", {
+        method: "POST",
+        body: fd,
+        signal: controller.signal,
+      });
+      const data = await parseApiResponse(resp);
       renderDiagnosis(data);
       loadHistory();
       showToast("Analisa & triase log selesai.", "success");
     } catch (err) {
-      showToast(err.message || "Gagal memproses analisa.", "error");
+      const msg =
+        err.name === "AbortError"
+          ? "Analisa melebihi batas waktu 120 detik. Coba unggah file log inti atau periksa koneksi server."
+          : err.message || "Gagal memproses analisa.";
+      showDiagnosisError(msg);
+      showToast(msg, "error");
     } finally {
+      clearTimeout(timer);
       btn.disabled = false;
+      sampleBtn.disabled = false;
       btn.textContent = "Mulai Analisa AI & Triase Log";
     }
   }
 
   async function runSample() {
     const btn = $("testSampleBtn");
+    const analyzeBtn = $("analyzeBtn");
     btn.disabled = true;
+    analyzeBtn.disabled = true;
     btn.textContent = "Memuat Sample GB200...";
+    setDiagnosisLoading(true, "Menjalankan Uji Sample GB200...");
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
     try {
       const fd = new FormData();
       fd.append("rack_identity", $("rackIdentityInput").value.trim() || "CGK3A-RACK04-TRAY02");
       fd.append("disable_redaction", String($("disableRedactionChk").checked));
 
-      const resp = await fetch("/api/triage/sample", { method: "POST", body: fd });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Sample gagal");
+      const resp = await fetch("/api/triage/sample", {
+        method: "POST",
+        body: fd,
+        signal: controller.signal,
+      });
+      const data = await parseApiResponse(resp);
       renderDiagnosis(data);
       loadHistory();
       showToast("Sample GB200 berhasil dianalisa.", "success");
     } catch (err) {
-      showToast(err.message || "Gagal menjalankan sample.", "error");
+      const msg =
+        err.name === "AbortError"
+          ? "Request sample timeout."
+          : err.message || "Gagal menjalankan sample.";
+      showDiagnosisError(msg);
+      showToast(msg, "error");
     } finally {
+      clearTimeout(timer);
       btn.disabled = false;
+      analyzeBtn.disabled = false;
       btn.textContent = "Uji Sample GB200";
     }
   }

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import anyio
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
@@ -110,9 +111,17 @@ async def _run_triage_pipeline(
         )
 
     try:
-        parsed = parse_all_logs(raw_inputs, disable_redaction=disable_redaction)
+        parsed = await anyio.to_thread.run_sync(
+            parse_all_logs, raw_inputs, disable_redaction
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(f"Unexpected error during log parsing: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Terjadi kesalahan saat memproses file log: {exc}",
+        ) from exc
 
     xid_events: List[XidEvent] = parsed["xid_events"]  # type: ignore[assignment]
     sel_events = parsed["sel_events"]  # type: ignore[assignment]
@@ -282,7 +291,10 @@ async def analyze_logs(
             if p.strip()
         ]
         try:
-            raw_inputs.extend(collect_from_local_paths(path_list))
+            local_collected = await anyio.to_thread.run_sync(
+                collect_from_local_paths, path_list
+            )
+            raw_inputs.extend(local_collected)
         except (PermissionError, FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

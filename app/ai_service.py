@@ -37,6 +37,7 @@ async def _call_gemini(
     user_prompt: str,
     temperature: float = 0.2,
     json_mode: bool = False,
+    timeout_sec: Optional[float] = None,
 ) -> Optional[Tuple[str, str]]:
     """Call Gemini REST API asynchronously; return (text, model) or None on fallback."""
     api_key = runtime_ai_config.active_api_key
@@ -59,8 +60,11 @@ async def _call_gemini(
     if json_mode:
         payload["generationConfig"]["responseMimeType"] = "application/json"
 
+    effective_timeout = timeout_sec or settings.gemini_timeout_sec
     try:
-        async with httpx.AsyncClient(timeout=settings.gemini_timeout_sec) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(effective_timeout, connect=5.0)
+        ) as client:
             for idx, model in enumerate(candidate_models):
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -300,15 +304,20 @@ async def synthesize_triage(
         user_prompt=user_prompt,
         temperature=0.15,
         json_mode=True,
+        timeout_sec=settings.gemini_triage_timeout_sec,
     )
     if gemini_res:
         raw_text, model_name = gemini_res
+        cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
         try:
-            parsed = json.loads(raw_text)
-            exec_sum = (parsed.get("executive_summary") or "").strip()
-            rc_diag = (parsed.get("root_cause_diagnosis") or "").strip()
-            if exec_sum and rc_diag:
-                return exec_sum, rc_diag, "gemini_api", model_name
+            parsed = json.loads(cleaned_json)
+            if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+                parsed = parsed[0]
+            if isinstance(parsed, dict):
+                exec_sum = (parsed.get("executive_summary") or "").strip()
+                rc_diag = (parsed.get("root_cause_diagnosis") or "").strip()
+                if exec_sum and rc_diag:
+                    return exec_sum, rc_diag, "gemini_api", model_name
         except json.JSONDecodeError:
             # If non-JSON returned, keep local structured fallback safely
             logger.warning("Gemini returned non-JSON triage output; keeping local narrative.")

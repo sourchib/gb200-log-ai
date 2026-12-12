@@ -29,7 +29,8 @@ class Settings(BaseModel):
     # Gemini API configuration
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash").strip()
-    gemini_timeout_sec: float = float(os.getenv("GEMINI_TIMEOUT_SEC", "45"))
+    gemini_timeout_sec: float = float(os.getenv("GEMINI_TIMEOUT_SEC", "20"))
+    gemini_triage_timeout_sec: float = float(os.getenv("GEMINI_TRIAGE_TIMEOUT_SEC", "15"))
 
     # Storage & catalog paths
     data_dir: Path = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data"))).resolve()
@@ -38,11 +39,11 @@ class Settings(BaseModel):
     ).resolve()
 
     # Upload & archive extraction limits (DoS / zip-bomb protection)
-    max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_MB", "100")) * 1024 * 1024
-    max_extracted_bytes: int = int(os.getenv("MAX_EXTRACTED_MB", "300")) * 1024 * 1024
-    max_extracted_files: int = int(os.getenv("MAX_EXTRACTED_FILES", "500"))
+    max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_MB", "150")) * 1024 * 1024
+    max_extracted_bytes: int = int(os.getenv("MAX_EXTRACTED_MB", "500")) * 1024 * 1024
+    max_extracted_files: int = int(os.getenv("MAX_EXTRACTED_FILES", "2000"))
     max_archive_depth: int = int(os.getenv("MAX_ARCHIVE_DEPTH", "3"))
-    max_text_chars_per_file: int = int(os.getenv("MAX_TEXT_CHARS_PER_FILE", "250000"))
+    max_text_chars_per_file: int = int(os.getenv("MAX_TEXT_CHARS_PER_FILE", "300000"))
 
     # Local log collection
     allow_local_collector: bool = (

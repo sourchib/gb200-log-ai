@@ -176,6 +176,19 @@
               </div>
 
               <div class="panel-body" id="diagnosisBody">
+                <div class="diag-loading-box" id="diagnosisLoading" hidden>
+                  <div class="spinner" aria-hidden="true"></div>
+                  <div>
+                    <div class="loading-title" id="diagLoadingTitle">Menganalisa &amp; Triase Log GB200...</div>
+                    <div class="loading-sub" id="diagLoadingSub">Mengekstrak file, mencocokkan Xid-Catalog.xlsx, dan menyusun SOP Action Taken (0s)</div>
+                  </div>
+                </div>
+
+                <div class="diag-error-box" id="diagnosisError" hidden>
+                  <strong>Gagal Menganalisa Log</strong>
+                  <p id="diagErrorMsg"></p>
+                </div>
+
                 <div class="empty-state" id="diagnosisEmpty">
                   <p class="empty-title">Siap Menganalisa Log NVIDIA GB200</p>
                   <p class="empty-desc">
