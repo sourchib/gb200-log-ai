@@ -13,6 +13,7 @@ from app.xid_catalog import catalog_engine
 
 SCENARIOS: Dict[str, str] = {
     "nvlink5_si_disruption": "NVLink5 Signal Integrity Disruption (XID 149 + 145 + 154)",
+    "nvdebug_gb200_bundle": "NVDebug GB200 Full Bundle (dmesg + kern.log + IPMI SEL/SDR + XID)",
     "hbm_ecc_row_remap": "HBM3e ECC DBE + Row Remap Pass (XID 48 + 63 + 94 + 171)",
     "hbm_ecc_remap_fail": "HBM3e ECC DBE + Row Remap Fail (XID 48 + 64 + 95)",
     "c2c_thermal_spike": "Grace-Blackwell C2C Link & Coolant Thermal Spike (XID 173 + SDR/SEL)",
@@ -58,7 +59,7 @@ def generate_live_gb200_logs(req: GenerateLogRequest) -> GenerateLogResponse:
     onekey_extra: List[str] = []
     bug_extra: List[str] = []
 
-    if scenario == "nvlink5_si_disruption":
+    if scenario in ("nvlink5_si_disruption", "nvdebug_gb200_bundle"):
         xid_lines.extend([
             f"{_live_ts(-2)} {rack} kernel: NVRM: Xid (PCI:{gpu_slot}): 149 NETIR_LINK_EVT Fatal XC0 Injected0 link 4 (0x00400011 0x00000000 0x00000001 0x00000000 0x00000000 0x00000000 0x00000000)",
             f"{_live_ts(-1)} {rack} kernel: NVRM: Xid (PCI:{gpu_slot}): 145 RLW_SRC_TRACK Nonfatal XC0 Injected0 link 4 (0x00000007 0x00000004 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000)",

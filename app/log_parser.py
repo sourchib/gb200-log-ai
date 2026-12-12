@@ -118,8 +118,8 @@ SNIPPET_PRIORITY_RE = re.compile(
     re.IGNORECASE,
 )
 HIGH_VALUE_MEMBER_RE = re.compile(
-    r"(xid|dmesg|syslog|messages|kern|nvidia|bug-report|onekey|sel|sdr|ipmi|"
-    r"bmc|nvlink|pcie|ecc|ras|health|log|txt|out|csv|json)",
+    r"(xid|dmesg|syslog|messages|kern|journalctl|nvidia|bug-report|onekey|nvdebug|"
+    r"execution_summary|sel|sdr|ipmi|redfish|bmc|nvlink|pcie|ecc|ras|health|log|txt|out|csv|json)",
     re.IGNORECASE,
 )
 SKIP_BINARY_EXTS = (
@@ -128,6 +128,16 @@ SKIP_BINARY_EXTS = (
     ".pyc", ".pyo", ".o", ".a", ".lib", ".whl", ".woff", ".woff2",
     ".ttf", ".mp4", ".avi", ".mov", ".db", ".sqlite",
 )
+
+
+def _should_skip_member(rel_path: str) -> bool:
+    lower = rel_path.lower()
+    if lower.endswith(SKIP_BINARY_EXTS):
+        return True
+    # NVDebug bundles include duplicate HTML mirrors of raw logs under reports/
+    if "/reports/" in f"/{lower}" and lower.endswith(".html"):
+        return True
+    return False
 
 
 def sanitize_relative_path(raw_name: str) -> Optional[str]:
@@ -319,7 +329,7 @@ def extract_files_universally(
                         )
                         for member in members:
                             sub_safe = sanitize_relative_path(member.name)
-                            if not sub_safe or sub_safe.lower().endswith(SKIP_BINARY_EXTS):
+                            if not sub_safe or _should_skip_member(sub_safe):
                                 continue
                             if not guard.can_accept(member.size):
                                 break
@@ -343,7 +353,7 @@ def extract_files_universally(
                         )
                         for info in infos:
                             sub_safe = sanitize_relative_path(info.filename)
-                            if not sub_safe or sub_safe.lower().endswith(SKIP_BINARY_EXTS):
+                            if not sub_safe or _should_skip_member(sub_safe):
                                 continue
                             if not guard.can_accept(info.file_size):
                                 break
@@ -441,6 +451,9 @@ def classify_file_and_categories(filename: str, content: str) -> Tuple[str, List
         categories.append("ONEKEYLOG")
     if (
         "nvidia-bug-report" in lower_name
+        or "nvdebug" in lower_name
+        or "host_h11_nvidia_bug_report" in lower_name
+        or "host_h5_node_nvidia_smi" in lower_name
         or "nvidia-smi" in lower_body
         or "nvidia bug report" in lower_body
         or "gpu recovery action" in lower_body
