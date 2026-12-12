@@ -1,0 +1,147 @@
+"""Production configuration & structured logging setup."""
+
+from __future__ import annotations
+
+import logging
+import os
+import tempfile
+from pathlib import Path
+from typing import List, Optional
+
+from dotenv import load_dotenv
+from pydantic import BaseModel
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+
+class Settings(BaseModel):
+    app_name: str = "NVIDIA GB200 Log Collector, Generator & AI Triage"
+    app_short_title: str = "NVIDIA GB200 Log Collector & AI Triage"
+    app_subtitle: str = (
+        "Pengambilan & Analisa Log (onekeylog, nvidia-bug-report, SEL, SDR, XID) & Chatbot AI"
+    )
+    environment: str = os.getenv("APP_ENV", "production")
+    host: str = os.getenv("HOST", "0.0.0.0")
+    port: int = int(os.getenv("PORT", "8000"))
+    log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
+
+    # Gemini API configuration
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    gemini_timeout_sec: float = float(os.getenv("GEMINI_TIMEOUT_SEC", "45"))
+
+    # Storage & catalog paths
+    data_dir: Path = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data"))).resolve()
+    xid_catalog_path: Path = Path(
+        os.getenv("XID_CATALOG_PATH", str(BASE_DIR / "Xid-Catalog.xlsx"))
+    ).resolve()
+
+    # Upload & archive extraction limits (DoS / zip-bomb protection)
+    max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_MB", "100")) * 1024 * 1024
+    max_extracted_bytes: int = int(os.getenv("MAX_EXTRACTED_MB", "300")) * 1024 * 1024
+    max_extracted_files: int = int(os.getenv("MAX_EXTRACTED_FILES", "500"))
+    max_archive_depth: int = int(os.getenv("MAX_ARCHIVE_DEPTH", "3"))
+    max_text_chars_per_file: int = int(os.getenv("MAX_TEXT_CHARS_PER_FILE", "250000"))
+
+    # Local log collection
+    allow_local_collector: bool = (
+        os.getenv("ALLOW_LOCAL_COLLECTOR", "true").lower() in {"1", "true", "yes"}
+    )
+    local_collector_roots_raw: str = os.getenv(
+        "LOCAL_COLLECTOR_ROOTS",
+        (
+            f"{BASE_DIR / 'data'},{tempfile.gettempdir()}"
+            if os.name == "nt"
+            else f"{BASE_DIR / 'data'},/var/log,/tmp"
+        ),
+    )
+
+    # CORS
+    cors_origins_raw: str = os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:8000,http://127.0.0.1:8000",
+    )
+
+    default_rack_identity: str = os.getenv(
+        "DEFAULT_RACK_IDENTITY", "CGK3A-RACK04-TRAY02"
+    )
+
+    @property
+    def cors_origins(self) -> List[str]:
+        items = [x.strip() for x in self.cors_origins_raw.split(",") if x.strip()]
+        return items or ["http://localhost:8000"]
+
+    @property
+    def local_collector_roots(self) -> List[Path]:
+        roots: List[Path] = []
+        for raw in self.local_collector_roots_raw.split(","):
+            raw = raw.strip()
+            if raw:
+                try:
+                    roots.append(Path(raw).resolve())
+                except Exception:
+                    continue
+        return roots
+
+
+settings = Settings()
+settings.data_dir.mkdir(parents=True, exist_ok=True)
+
+
+class RuntimeAIConfig:
+    """In-memory runtime override for Gemini API key & model configured from UI."""
+
+    def __init__(self) -> None:
+        self._override_api_key: Optional[str] = None
+        self._override_model: Optional[str] = None
+
+    def set_config(self, api_key: Optional[str] = None, model: Optional[str] = None) -> None:
+        if api_key is not None:
+            cleaned = api_key.strip()
+            self._override_api_key = cleaned if cleaned else None
+        if model is not None:
+            cleaned_m = model.strip()
+            if cleaned_m:
+                self._override_model = cleaned_m
+
+    def clear_override(self) -> None:
+        self._override_api_key = None
+        self._override_model = None
+
+    @property
+    def active_api_key(self) -> str:
+        return self._override_api_key or settings.gemini_api_key
+
+    @property
+    def active_model(self) -> str:
+        return self._override_model or settings.gemini_model
+
+    @property
+    def source(self) -> str:
+        if self._override_api_key:
+            return "ui_config"
+        if settings.gemini_api_key:
+            return "environment"
+        return "local_fallback"
+
+
+runtime_ai_config = RuntimeAIConfig()
+
+
+def configure_logging() -> logging.Logger:
+    """Configure structured production logging."""
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level, logging.INFO),
+        format=(
+            '{"ts":"%(asctime)s","level":"%(levelname)s",'
+            '"logger":"%(name)s","msg":%(message)r}'
+        ),
+        datefmt="%Y-%m-%dT%H:%M:%S%z",
+    )
+    logger = logging.getLogger("gb200_triage")
+    logger.setLevel(getattr(logging, settings.log_level, logging.INFO))
+    return logger
+
+
+logger = configure_logging()

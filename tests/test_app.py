@@ -1,0 +1,203 @@
+"""Unit and integration tests for NVIDIA GB200 Log Collector, Generator & AI Triage."""
+
+from __future__ import annotations
+
+import io
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.log_generator import generate_live_gb200_logs
+from app.log_parser import (
+    extract_files_universally,
+    parse_all_logs,
+    redact_sensitive_text,
+    sanitize_relative_path,
+)
+from app.models import GenerateLogRequest, XidEvent
+from app.xid_catalog import XidCatalogEngine
+from main import app
+
+
+class TestXidCatalogAndParser(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalog = XidCatalogEngine()
+
+    def test_catalog_loaded_from_xlsx_or_fallback(self) -> None:
+        self.assertGreaterEqual(len(self.catalog.xids), 180)
+        self.assertGreaterEqual(len(self.catalog.guidance), 40)
+        self.assertGreaterEqual(len(self.catalog.decodes), 130)
+        self.assertGreaterEqual(len(self.catalog.policies), 60)
+
+    def test_xid_144_150_bitmask_decode(self) -> None:
+        ev = XidEvent(
+            code=149,
+            subcode="NETIR_LINK_EVT",
+            link=4,
+            intr_info="0x00400011",
+            error_status="0x00000000",
+            reported_severity="Fatal",
+        )
+        dec = self.catalog.decode_144_150(ev)
+        self.assertIsNotNone(dec)
+        assert dec is not None
+        self.assertEqual(dec.xid, 149)
+        self.assertEqual(dec.in_operation_action, "XID_154_EVAL")
+        self.assertEqual(dec.investigatory_action, "INVESTIGATE_LINK_SI")
+
+    def test_policy_match_hbm_row_remap_pass(self) -> None:
+        events = [
+            XidEvent(code=48, raw_line="Xid (PCI:0000:08:00.0): 48, DBE"),
+            XidEvent(code=63, raw_line="Xid (PCI:0000:08:00.0): 63, Row remap"),
+            XidEvent(code=94, raw_line="Xid (PCI:0000:08:00.0): 94, Contained"),
+        ]
+        matches = self.catalog.match_parsing_policy(events)
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].priority_order, 7)
+        self.assertEqual(matches[0].in_operation_action, "WORKFLOW_ECC_CONTAINMENT")
+
+    def test_redaction_preserves_vbios_and_bdf_but_masks_ip_mac(self) -> None:
+        sample = (
+            "Mgmt IP: 10.140.22.48 MAC: 0c:42:a1:8f:33:b2 "
+            "VBIOS: 97.00.90.00.00 Driver: 575.51.03 PCI: 0000:08:00.0"
+        )
+        redacted, stats = redact_sensitive_text(sample, disable_redaction=False)
+        self.assertIn("[REDACTED_IPv4]", redacted)
+        self.assertIn("[REDACTED_MAC]", redacted)
+        self.assertIn("97.00.90.00.00", redacted)
+        self.assertIn("575.51.03", redacted)
+        self.assertIn("0000:08:00.0", redacted)
+        self.assertEqual(stats.ipv4_masked, 1)
+        self.assertEqual(stats.mac_masked, 1)
+
+        unredacted, stats_off = redact_sensitive_text(sample, disable_redaction=True)
+        self.assertEqual(unredacted, sample)
+        self.assertFalse(stats_off.redaction_enabled)
+
+    def test_path_traversal_sanitization_and_universal_archive_extraction(self) -> None:
+        self.assertIsNone(sanitize_relative_path("../../etc/passwd"))
+        self.assertEqual(sanitize_relative_path("/var/log/onekeylog"), "var/log/onekeylog")
+
+        # Build a zip containing a nested extensionless file and a traversal attempt
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            zf.writestr("../../evil.txt", "should not escape")
+            zf.writestr("dmesg_raw_noext", b"NVRM: Xid (PCI:0000:08:00.0): 79, GPU has fallen off the bus\n\xe9")
+
+        # Build a tar.gz alongside
+        tbuf = io.BytesIO()
+        with tarfile.open(fileobj=tbuf, mode="w:gz") as tf:
+            data = b"0x001 | 12/12/2026 | 09:00:00 | Temp | GPU0_Temp | Critical | Asserted\n"
+            ti = tarfile.TarInfo(name="bmc_sel.csv")
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+
+        extracted = extract_files_universally([
+            ("bundle.zip", zbuf.getvalue()),
+            ("sel.tgz", tbuf.getvalue()),
+        ])
+        paths = [p for p, _ in extracted]
+        self.assertTrue(any("dmesg_raw_noext" in p for p in paths))
+        self.assertTrue(any("bmc_sel.csv" in p for p in paths))
+        self.assertFalse(any("evil.txt" in p for p in paths))
+
+        parsed = parse_all_logs([("bundle.zip", zbuf.getvalue())], disable_redaction=False)
+        self.assertEqual(len(parsed["xid_events"]), 1)
+        self.assertEqual(parsed["xid_events"][0].code, 79)
+
+
+class TestFastAPIEndpoints(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = TestClient(app)
+
+    def test_health_and_ui(self) -> None:
+        r_ui = self.client.get("/")
+        self.assertEqual(r_ui.status_code, 200)
+        self.assertIn("NVIDIA GB200 Log Collector &amp; AI Triage", r_ui.text)
+
+        r_health = self.client.get("/health")
+        self.assertEqual(r_health.status_code, 200)
+        body = r_health.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertGreater(body["catalog_xids"], 100)
+
+    def test_sample_triage_history_and_chatbot_fallback(self) -> None:
+        r_sample = self.client.post(
+            "/api/triage/sample",
+            data={"rack_identity": "CGK3A-RACK04-TRAY02", "disable_redaction": "false"},
+        )
+        self.assertEqual(r_sample.status_code, 200)
+        diag = r_sample.json()
+        self.assertEqual(diag["overall_severity"], "HIGH")
+        self.assertTrue(diag["redaction"]["redaction_enabled"])
+        self.assertGreater(diag["redaction"]["ipv4_masked"], 0)
+        self.assertGreater(len(diag["xid_144_150_decodes"]), 0)
+        self.assertEqual(diag["policy_matches"][0]["sub_category"], "Link SI Disruption")
+        self.assertGreater(len(diag["sop_steps"]), 2)
+
+        # History persistence
+        r_hist = self.client.get("/api/history")
+        self.assertEqual(r_hist.status_code, 200)
+        ids = [item["id"] for item in r_hist.json()]
+        self.assertIn(diag["id"], ids)
+
+        # Chatbot with diagnosis context
+        r_chat = self.client.post(
+            "/api/chat",
+            json={
+                "question": "Jelaskan XID 149 dan urutan SOP-nya",
+                "diagnosis_id": diag["id"],
+                "selected_excerpts": ["NVRM: Xid (PCI:0000:08:00.0): 149 NETIR_LINK_EVT"],
+            },
+        )
+        self.assertEqual(r_chat.status_code, 200)
+        chat = r_chat.json()
+        self.assertIn(149, chat["referenced_xids"])
+        self.assertIn("XID 149", chat["answer"])
+
+        # Cleanup test history record
+        r_del = self.client.delete(f"/api/history/{diag['id']}")
+        self.assertEqual(r_del.status_code, 200)
+
+    def test_upload_extensionless_and_generator_pipeline(self) -> None:
+        gen = generate_live_gb200_logs(
+            GenerateLogRequest(
+                rack_identity="CGK3A-RACK09-TRAY01",
+                scenario="hbm_ecc_row_remap",
+            )
+        )
+        self.assertIn("dmesg_xid.log", gen.files)
+        self.assertIn("bmc_ipmi_sel.log", gen.files)
+        self.assertIn("sdr_sensors.out", gen.files)
+
+        # Upload extensionless log file
+        r_up = self.client.post(
+            "/api/triage/analyze",
+            files=[("files", ("raw_dmesg_no_ext", gen.files["dmesg_xid.log"].encode("utf-8"), "application/octet-stream"))],
+            data={"rack_identity": "CGK3A-RACK09-TRAY01", "disable_redaction": "false"},
+        )
+        self.assertEqual(r_up.status_code, 200)
+        res = r_up.json()
+        self.assertEqual(res["policy_matches"][0]["sub_category"], "Row Remapping Pass")
+        self.client.delete(f"/api/history/{res['id']}")
+
+    def test_ai_config_override_and_clear(self) -> None:
+        r1 = self.client.post(
+            "/api/config/ai",
+            json={"api_key": "test-dummy-key-123456", "model": "gemini-2.5-pro"},
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertTrue(r1.json()["configured"])
+        self.assertEqual(r1.json()["source"], "ui_config")
+
+        r2 = self.client.post("/api/config/ai", json={"clear_override": True})
+        self.assertEqual(r2.status_code, 200)
+        self.assertNotEqual(r2.json()["source"], "ui_config")
+
+
+if __name__ == "__main__":
+    unittest.main()

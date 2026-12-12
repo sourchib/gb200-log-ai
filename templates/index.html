@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{APP_TITLE}}</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+            <path d="M14 17.5h7M17.5 14v7"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">{{APP_TITLE}}</h1>
+          <p class="brand-subtitle">{{APP_SUBTITLE}}</p>
+        </div>
+      </div>
+
+      <nav class="topbar-tabs" role="tablist" aria-label="Navigasi Mode Aplikasi">
+        <button class="tab-btn active" id="tabBtnTriage" data-tab="triage" role="tab" aria-selected="true">
+          <span class="tab-dot"></span> Log Collector &amp; Analisa
+        </button>
+        <button class="tab-btn" id="tabBtnGenChat" data-tab="genchat" role="tab" aria-selected="false">
+          <span class="tab-dot blue"></span> Live Log Generator &amp; Chatbot
+        </button>
+      </nav>
+
+      <div class="topbar-status">
+        <div class="status-pill" id="catalogStatusPill" title="Sumber aturan XID">
+          <span class="pill-label">Catalog:</span>
+          <span class="pill-value" id="catalogSourceLabel">{{CATALOG_SOURCE}}</span>
+        </div>
+        <button class="btn-config" id="openAiConfigBtn" type="button" title="Konfigurasi Gemini API Key &amp; Model">
+          <span class="ai-dot" id="aiStatusDot"></span>
+          <span id="aiStatusText">AI Config</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-workspace">
+      <!-- TAB 1: Log Collector & Analisa -->
+      <section class="tab-pane active" id="tabTriage">
+        <div class="triage-grid">
+          <!-- Left Panel: Upload / Collector Controls -->
+          <aside class="panel collector-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Upload / Ambil File Log</h2>
+                <p class="panel-caption">Dukungan universal arsip, log teks &amp; file tanpa ekstensi</p>
+              </div>
+              <span class="badge badge-info">UNIVERSAL</span>
+            </div>
+
+            <div class="panel-body">
+              <div class="dropzone" id="dropzone" tabindex="0">
+                <input type="file" id="fileInput" multiple hidden />
+                <div class="dropzone-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M12 16V4m0 0l-4 4m4-4l4 4"></path>
+                    <path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"></path>
+                  </svg>
+                </div>
+                <p class="dropzone-title">Tarik &amp; lepas file log di sini atau <span class="link-accent">pilih file</span></p>
+                <p class="dropzone-formats">
+                  Mendukung semua format: <code>.tar.gz</code>, <code>.tgz</code>, <code>.tar</code>, <code>.zip</code>,
+                  <code>.gz</code>, <code>.xz</code>, <code>.bz2</code>, <code>.log</code>, <code>.txt</code>,
+                  <code>.json</code>, <code>.csv</code>, <code>.out</code>, hingga tanpa ekstensi.
+                </p>
+              </div>
+
+              <div class="queued-files-wrap" id="queuedFilesWrap" hidden>
+                <div class="queued-header">
+                  <span id="queuedFilesCount">0 file dipilih</span>
+                  <button type="button" class="btn-text-danger" id="clearFilesBtn">Hapus semua</button>
+                </div>
+                <ul class="queued-list" id="queuedFilesList"></ul>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="localPathsInput">
+                  Ambil dari Direktori / Path Lokal <span class="label-hint">(opsional, satu path per baris)</span>
+                </label>
+                <textarea
+                  id="localPathsInput"
+                  class="form-control code-input"
+                  rows="2"
+                  placeholder="Contoh: /var/log/onekeylog atau ./data/generated"
+                ></textarea>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="rackIdentityInput">Identitas Rack / Node / Tray</label>
+                <input
+                  type="text"
+                  id="rackIdentityInput"
+                  class="form-control"
+                  value="{{DEFAULT_RACK}}"
+                  placeholder="CGK3A-RACK04-TRAY02"
+                />
+              </div>
+
+              <label class="checkbox-row">
+                <input type="checkbox" id="disableRedactionChk" />
+                <span>Nonaktifkan redaksi IP/MAC <small>(khusus internal)</small></span>
+              </label>
+
+              <div class="collector-actions">
+                <button type="button" class="btn btn-secondary" id="testSampleBtn">
+                  Uji Sample GB200
+                </button>
+                <button type="button" class="btn btn-primary" id="analyzeBtn">
+                  Mulai Analisa AI &amp; Triase Log
+                </button>
+              </div>
+
+              <div class="subsystem-legend">
+                <span class="legend-title">Kategori Subsystem Terdeteksi Otomatis:</span>
+                <div class="badge-row">
+                  <span class="badge cat-badge">ONEKEYLOG</span>
+                  <span class="badge cat-badge">NVIDIA_BUG</span>
+                  <span class="badge cat-badge">NVLINK_FABRIC</span>
+                  <span class="badge cat-badge">PCIE</span>
+                  <span class="badge cat-badge">THERMAL_SDR</span>
+                  <span class="badge cat-badge">BMC_SEL</span>
+                  <span class="badge cat-badge">NVIDIA_XID</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Right Column: History (Top) + Diagnosis Result (Bottom) -->
+          <div class="right-stack">
+            <!-- Top Right: Riwayat Hasil Diagnosa -->
+            <section class="panel history-panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Riwayat Hasil Diagnosa</h2>
+                  <p class="panel-caption">Tersimpan persisten di penyimpanan lokal server</p>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="refreshHistoryBtn">
+                  ↻ Refresh
+                </button>
+              </div>
+              <div class="history-list" id="historyList">
+                <div class="empty-state compact">Memuat riwayat diagnosa...</div>
+              </div>
+            </section>
+
+            <!-- Bottom Right: Executive Summary, Root Cause, SOP & Action Taken -->
+            <section class="panel result-panel" id="diagnosisPanel">
+              <div class="panel-header result-header">
+                <div class="result-title-group">
+                  <h2 class="panel-title" id="diagTitle">Hasil Analisa &amp; Triase GB200</h2>
+                  <div class="result-meta" id="diagMeta">
+                    <span class="meta-chip">Belum ada analisa aktif</span>
+                  </div>
+                </div>
+                <div class="result-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="sendToChatBtn" disabled>
+                    💬 Tanya Chatbot AI
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="exportDiagJsonBtn" disabled>
+                    ⬇ Export JSON
+                  </button>
+                </div>
+              </div>
+
+              <div class="panel-body" id="diagnosisBody">
+                <div class="empty-state" id="diagnosisEmpty">
+                  <p class="empty-title">Siap Menganalisa Log NVIDIA GB200</p>
+                  <p class="empty-desc">
+                    Unggah bundle log (<code>onekeylog</code>, <code>nvidia-bug-report</code>, <code>SEL</code>,
+                    <code>SDR</code>, <code>XID</code>) atau klik <strong>Uji Sample GB200</strong> untuk melihat
+                    ekstraksi otomatis, pemetaan <code>Xid-Catalog.xlsx</code>, decode NVLink5 XID 144–150, dan SOP Action Taken.
+                  </p>
+                </div>
+
+                <div id="diagnosisContent" hidden>
+                  <!-- Category & Redaction Strip -->
+                  <div class="diag-badges-bar" id="diagBadgesBar"></div>
+
+                  <!-- 1. Ringkasan Eksekutif -->
+                  <div class="diag-card">
+                    <div class="diag-card-header">
+                      <span class="card-accent green"></span>
+                      <h3>Ringkasan Eksekutif</h3>
+                    </div>
+                    <div class="diag-prose" id="execSummaryBox"></div>
+                  </div>
+
+                  <!-- 2. Diagnosis / Dugaan Root Cause -->
+                  <div class="diag-card">
+                    <div class="diag-card-header">
+                      <span class="card-accent blue"></span>
+                      <h3>Diagnosis / Dugaan Root Cause</h3>
+                    </div>
+                    <div class="diag-prose" id="rootCauseBox"></div>
+                    <div id="policyMatchContainer"></div>
+                    <div id="decode144Container"></div>
+                  </div>
+
+                  <!-- 3. Urutan SOP & Action Taken -->
+                  <div class="diag-card">
+                    <div class="diag-card-header">
+                      <span class="card-accent amber"></span>
+                      <h3>Urutan SOP &amp; Action Taken (Xid-Catalog.xlsx)</h3>
+                    </div>
+                    <div class="sop-timeline" id="sopTimeline"></div>
+                  </div>
+
+                  <!-- 4. Detail Evidence Tabs -->
+                  <div class="diag-card">
+                    <div class="evidence-tabs">
+                      <button type="button" class="ev-tab active" data-ev="xids">Event XID (<span id="evCountXids">0</span>)</button>
+                      <button type="button" class="ev-tab" data-ev="selsdr">BMC SEL &amp; SDR (<span id="evCountSelSdr">0</span>)</button>
+                      <button type="button" class="ev-tab" data-ev="files">File &amp; Cuplikan Log (<span id="evCountFiles">0</span>)</button>
+                    </div>
+                    <div class="ev-pane active" id="evPaneXids"></div>
+                    <div class="ev-pane" id="evPaneSelSdr"></div>
+                    <div class="ev-pane" id="evPaneFiles"></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Live Log Generator & Chatbot AI -->
+      <section class="tab-pane" id="tabGenChat">
+        <div class="genchat-grid">
+          <!-- Left: Live Log Generator GB200 -->
+          <section class="panel generator-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Live Log Generator GB200 (Real-Time)</h2>
+                <p class="panel-caption">Simulasi log SEL, SDR, onekeylog, nvidia-bug-report &amp; XID berbasis ISO-8601 live time</p>
+              </div>
+              <div class="live-clock-pill" id="liveClockPill">
+                <span class="live-pulse"></span>
+                <span id="liveClockText">--:--:--Z</span>
+              </div>
+            </div>
+
+            <div class="panel-body">
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="form-label" for="genRackInput">Identitas Rack / Tray</label>
+                  <input type="text" id="genRackInput" class="form-control" value="{{DEFAULT_RACK}}" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="genScenarioSelect">Skenario Insiden GB200</label>
+                  <select id="genScenarioSelect" class="form-control"></select>
+                </div>
+              </div>
+
+              <div class="form-group" id="genCustomXidGroup" hidden>
+                <label class="form-label" for="genCustomXidsInput">Daftar Kode XID Custom (pisahkan koma)</label>
+                <input type="text" id="genCustomXidsInput" class="form-control" value="48, 63, 94, 154" placeholder="Contoh: 149, 145, 45, 154" />
+              </div>
+
+              <div class="source-toggles">
+                <label class="toggle-chip"><input type="checkbox" id="genIncXid" checked /> XID Kernel</label>
+                <label class="toggle-chip"><input type="checkbox" id="genIncSel" checked /> BMC SEL</label>
+                <label class="toggle-chip"><input type="checkbox" id="genIncSdr" checked /> SDR Sensors</label>
+                <label class="toggle-chip"><input type="checkbox" id="genIncOnekey" checked /> onekeylog</label>
+                <label class="toggle-chip"><input type="checkbox" id="genIncBug" checked /> nvidia-bug-report</label>
+              </div>
+
+              <div class="gen-actions">
+                <button type="button" class="btn btn-primary" id="generateNowBtn">⚡ Generate Live Log</button>
+                <button type="button" class="btn btn-secondary" id="toggleStreamBtn">▶ Auto-Tick (3s)</button>
+                <button type="button" class="btn btn-ghost" id="downloadGenBtn" disabled>⬇ Unduh .tar.gz</button>
+                <button type="button" class="btn btn-accent-blue" id="analyzeGeneratedBtn" disabled>🔍 Analisa di AI Triage</button>
+              </div>
+
+              <div class="log-preview-wrap">
+                <div class="preview-bar">
+                  <span id="genPreviewMeta">Belum ada log digenerate</span>
+                  <button type="button" class="btn-text-accent" id="attachGenToChatBtn" disabled>+ Lampirkan ke Chatbot</button>
+                </div>
+                <pre class="log-codebox" id="genPreviewBox">Klik "Generate Live Log" untuk membuat stream log GB200 dengan timestamp live time...</pre>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right: Interactive Chatbot AI -->
+          <section class="panel chatbot-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Chatbot AI Teknis GB200</h2>
+                <p class="panel-caption">Terintegrasi Gemini API + Konteks Xid-Catalog.xlsx &amp; Diagnosa Aktif</p>
+              </div>
+              <span class="badge badge-info" id="chatModeBadge">READY</span>
+            </div>
+
+            <div class="chat-context-strip" id="chatContextStrip">
+              <span>Konteks aktif: <strong id="chatActiveDiagLabel">Belum ada diagnosa</strong></span>
+              <span id="chatExcerptsCountLabel">0 cuplikan terlampir</span>
+            </div>
+
+            <div class="chat-messages" id="chatMessages">
+              <div class="chat-msg assistant">
+                <div class="msg-meta">AI Engineer Assistant • GB200</div>
+                <div class="msg-body">
+                  Halo! Saya siap membantu menganalisa log <strong>onekeylog</strong>, <strong>nvidia-bug-report</strong>,
+                  <strong>BMC SEL</strong>, <strong>SDR</strong>, serta pemetaan <strong>XID &amp; SOP</strong> berdasarkan
+                  <code>Xid-Catalog.xlsx</code>. Jalankan triase atau ajukan pertanyaan teknis Anda di bawah.
+                </div>
+              </div>
+            </div>
+
+            <div class="chat-quick-prompts">
+              <button type="button" class="chip-btn" data-prompt="Ringkas root cause utama dan urutan SOP prioritas untuk insiden aktif.">Ringkas Root Cause &amp; SOP</button>
+              <button type="button" class="chip-btn" data-prompt="Jelaskan arti bitmask IntrInfo dan ErrorStatus pada XID 144-150 yang terdeteksi.">Decode XID 144-150</button>
+              <button type="button" class="chip-btn" data-prompt="Apa perbedaan Tenant In-Operation Action dan Tenant Investigatory Action pada kasus ini?">In-Op vs Investigatory</button>
+            </div>
+
+            <form class="chat-input-bar" id="chatForm">
+              <textarea
+                id="chatInput"
+                class="form-control chat-textarea"
+                rows="2"
+                placeholder="Tanyakan soal XID, SEL, SDR, atau langkah SOP pemulihan..."
+              ></textarea>
+              <button type="submit" class="btn btn-primary" id="chatSendBtn">Kirim</button>
+            </form>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Konfigurasi Gemini API -->
+  <div class="modal-backdrop" id="aiConfigModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
+      <div class="modal-header">
+        <h3 id="aiModalTitle">Konfigurasi Gemini API &amp; Model AI</h3>
+        <button type="button" class="modal-close" id="closeAiConfigBtn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          Secara default aplikasi membaca <code>GEMINI_API_KEY</code> dari environment variable.
+          Anda dapat mengatur atau mengganti API key sementara melalui panel ini (disimpan di memori server, tidak pernah dicatat ke log).
+          Jika kosong/offline, aplikasi otomatis menggunakan engine fallback lokal berbasis <code>Xid-Catalog.xlsx</code>.
+        </p>
+
+        <div class="config-status-box" id="aiConfigStatusBox">
+          <div>Sumber Aktif: <strong id="cfgSourceVal">-</strong></div>
+          <div>API Key: <code id="cfgMaskedVal">-</code></div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="cfgApiKeyInput">Gemini API Key (opsional override)</label>
+          <input type="password" id="cfgApiKeyInput" class="form-control" placeholder="AIzaSy... (kosongkan jika tetap pakai env)" autocomplete="off" />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="cfgModelSelect">Model Gemini</label>
+          <select id="cfgModelSelect" class="form-control">
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="clearAiOverrideBtn">Reset ke Environment</button>
+        <button type="button" class="btn btn-primary" id="saveAiConfigBtn">Simpan Konfigurasi</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

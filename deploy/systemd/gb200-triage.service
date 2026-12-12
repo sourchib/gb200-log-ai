@@ -1,0 +1,24 @@
+[Unit]
+Description=NVIDIA GB200 Log Collector, Generator & AI Triage (FastAPI + Uvicorn)
+After=network.target
+
+[Service]
+Type=simple
+User=gb200
+Group=gb200
+WorkingDirectory=/opt/gb200-triage
+EnvironmentFile=/opt/gb200-triage/.env
+ExecStart=/opt/gb200-triage/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --workers 2 --proxy-headers
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/gb200-triage/data
+
+[Install]
+WantedBy=multi-user.target
