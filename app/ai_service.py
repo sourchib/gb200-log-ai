@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import shutil
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -30,6 +32,109 @@ AVAILABLE_GEMINI_MODELS = [
     "gemini-3.1-pro-preview",
     "gemini-2.5-pro",
 ]
+
+AVAILABLE_QWEN_MODELS = [
+    "qwen-plus",
+    "qwen-max",
+    "qwen-turbo",
+    "qwen3-coder-plus",
+    "qwen2.5-72b-instruct",
+]
+
+AVAILABLE_PROVIDERS = ["auto", "qwen_api", "qwen_cli", "gemini"]
+
+
+def is_qwen_cli_available() -> bool:
+    return bool(shutil.which(settings.qwen_cli_path))
+
+
+async def _call_qwen_api(
+    system_instruction: str,
+    user_prompt: str,
+    temperature: float = 0.2,
+    json_mode: bool = False,
+    timeout_sec: Optional[float] = None,
+) -> Optional[Tuple[str, str]]:
+    """Call Qwen / DashScope / OpenAI-compatible chat completions API."""
+    api_key = runtime_ai_config.active_qwen_api_key
+    base_url = runtime_ai_config.active_qwen_base_url
+    model = runtime_ai_config.active_qwen_model
+
+    is_local_endpoint = any(h in base_url.lower() for h in ("localhost", "127.0.0.1", "0.0.0.0"))
+    if not api_key and not is_local_endpoint:
+        return None
+
+    url = f"{base_url}/chat/completions"
+    headers: Dict[str, str] = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    payload: Dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_instruction},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": temperature,
+        "max_tokens": 4096,
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+
+    effective_timeout = timeout_sec or settings.gemini_timeout_sec
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(effective_timeout, connect=5.0)
+        ) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code != 200:
+                logger.warning(
+                    f"Qwen API ({base_url}) returned status {resp.status_code}; falling back."
+                )
+                return None
+            data = resp.json()
+            choices = data.get("choices") or []
+            if not choices:
+                return None
+            text = (choices[0].get("message", {}).get("content") or "").strip()
+            return (text, model) if text else None
+    except Exception as exc:
+        logger.warning(f"Qwen API unreachable ({exc}); falling back.")
+        return None
+
+
+async def _call_qwen_cli(
+    system_instruction: str,
+    user_prompt: str,
+    timeout_sec: Optional[float] = None,
+) -> Optional[Tuple[str, str]]:
+    """Invoke Qwen Code CLI in headless mode (`qwen -p ...`) when installed & authenticated."""
+    exe = shutil.which(settings.qwen_cli_path)
+    if not exe:
+        return None
+
+    combined_prompt = f"{system_instruction}\n\n{user_prompt}"
+    effective_timeout = timeout_sec or 45.0
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            exe,
+            "-p",
+            combined_prompt,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(
+            proc.communicate(), timeout=effective_timeout
+        )
+        if proc.returncode != 0:
+            err_msg = stderr.decode("utf-8", errors="replace").strip()[:200]
+            logger.warning(f"Qwen CLI exited {proc.returncode}: {err_msg}")
+            return None
+        text = stdout.decode("utf-8", errors="replace").strip()
+        return (text, "qwen-code-cli") if text else None
+    except Exception as exc:
+        logger.warning(f"Qwen CLI execution failed ({exc}); falling back.")
+        return None
 
 
 async def _call_gemini(
@@ -105,6 +210,49 @@ async def _call_gemini(
     except Exception as exc:
         logger.warning(f"Gemini API unreachable ({exc}); using local fallback.")
         return None
+
+
+async def _call_ai_provider(
+    system_instruction: str,
+    user_prompt: str,
+    temperature: float = 0.2,
+    json_mode: bool = False,
+    timeout_sec: Optional[float] = None,
+) -> Optional[Tuple[str, str, str]]:
+    """Route AI call according to active provider: returns (text, ai_mode, model) or None."""
+    provider = runtime_ai_config.active_provider
+
+    if provider == "qwen_api":
+        res = await _call_qwen_api(system_instruction, user_prompt, temperature, json_mode, timeout_sec)
+        return (res[0], "qwen_api", res[1]) if res else None
+
+    if provider == "qwen_cli":
+        res = await _call_qwen_cli(system_instruction, user_prompt, timeout_sec)
+        return (res[0], "qwen_cli", res[1]) if res else None
+
+    if provider == "gemini":
+        res = await _call_gemini(system_instruction, user_prompt, temperature, json_mode, timeout_sec)
+        return (res[0], "gemini_api", res[1]) if res else None
+
+    # auto: Qwen API -> Qwen CLI -> Gemini API
+    if runtime_ai_config.active_qwen_api_key or any(
+        h in runtime_ai_config.active_qwen_base_url.lower() for h in ("localhost", "127.0.0.1")
+    ):
+        res = await _call_qwen_api(system_instruction, user_prompt, temperature, json_mode, timeout_sec)
+        if res:
+            return res[0], "qwen_api", res[1]
+
+    if is_qwen_cli_available():
+        res = await _call_qwen_cli(system_instruction, user_prompt, timeout_sec)
+        if res:
+            return res[0], "qwen_cli", res[1]
+
+    if runtime_ai_config.active_api_key:
+        res = await _call_gemini(system_instruction, user_prompt, temperature, json_mode, timeout_sec)
+        if res:
+            return res[0], "gemini_api", res[1]
+
+    return None
 
 
 def compute_overall_severity(
@@ -259,9 +407,6 @@ async def synthesize_triage(
         file_count=file_count,
     )
 
-    if not runtime_ai_config.active_api_key:
-        return local_exec, local_rc, "local_fallback", "deterministic-gb200-engine"
-
     context_payload = {
         "rack_identity": rack_identity,
         "overall_severity": overall_severity,
@@ -299,15 +444,15 @@ async def synthesize_triage(
         + json.dumps(context_payload, ensure_ascii=False)
     )
 
-    gemini_res = await _call_gemini(
+    ai_res = await _call_ai_provider(
         system_instruction=system_inst,
         user_prompt=user_prompt,
         temperature=0.15,
         json_mode=True,
         timeout_sec=settings.gemini_triage_timeout_sec,
     )
-    if gemini_res:
-        raw_text, model_name = gemini_res
+    if ai_res:
+        raw_text, ai_mode_name, model_name = ai_res
         cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
         try:
             parsed = json.loads(cleaned_json)
@@ -317,10 +462,9 @@ async def synthesize_triage(
                 exec_sum = (parsed.get("executive_summary") or "").strip()
                 rc_diag = (parsed.get("root_cause_diagnosis") or "").strip()
                 if exec_sum and rc_diag:
-                    return exec_sum, rc_diag, "gemini_api", model_name
+                    return exec_sum, rc_diag, ai_mode_name, model_name
         except json.JSONDecodeError:
-            # If non-JSON returned, keep local structured fallback safely
-            logger.warning("Gemini returned non-JSON triage output; keeping local narrative.")
+            logger.warning("AI provider returned non-JSON triage output; keeping local narrative.")
 
     return local_exec, local_rc, "local_fallback", "deterministic-gb200-engine"
 
@@ -331,6 +475,8 @@ def _local_chatbot_reply(
     selected_excerpts: List[str],
     custom_context: str,
 ) -> Tuple[str, List[int]]:
+    from app.log_parser import parse_xid_events
+
     q_lower = question.lower()
     mentioned_xids = [int(m) for m in re.findall(r"\bxid\s*#?(\d{1,4})\b", q_lower)]
 
@@ -338,7 +484,15 @@ def _local_chatbot_reply(
     if diagnosis:
         diag_xids = sorted({ev.code for ev in diagnosis.xid_events})
 
-    target_xids = sorted(set(mentioned_xids or diag_xids))
+    ctx_events: List[XidEvent] = []
+    ctx_blob = "\n".join(
+        ([custom_context] if custom_context.strip() else []) + list(selected_excerpts)
+    )
+    if ctx_blob.strip():
+        ctx_events = parse_xid_events("attached_context", ctx_blob)
+    ctx_xids = sorted({ev.code for ev in ctx_events})
+
+    target_xids = sorted(set(mentioned_xids or diag_xids or ctx_xids))
     lines: List[str] = []
 
     if diagnosis:
@@ -351,8 +505,25 @@ def _local_chatbot_reply(
                 f"- **Policy Match (#{pm.priority_order})**: `{pm.category} / {pm.sub_category}` "
                 f"→ In-Op: `{pm.in_operation_action}`, Investigatory: `{pm.investigatory_action}`."
             )
-    elif custom_context.strip():
-        lines.append("Menggunakan konteks log/generator yang Anda lampirkan.")
+    elif custom_context.strip() or selected_excerpts:
+        lines.append("**Konteks Log Terlampir Dianalisa Secara Otomatis (Local Engine)**")
+        if ctx_events:
+            ctx_policies = catalog_engine.match_parsing_policy(ctx_events)
+            if ctx_policies:
+                pm = ctx_policies[0]
+                lines.append(
+                    f"- **Policy Match (#{pm.priority_order})**: `{pm.category} / {pm.sub_category}` "
+                    f"→ In-Op: `{pm.in_operation_action}`, Investigatory: `{pm.investigatory_action}`."
+                )
+            for ev in ctx_events:
+                if 144 <= ev.code <= 150:
+                    dec = catalog_engine.decode_144_150(ev)
+                    if dec:
+                        lines.append(
+                            f"- **Decode XID {dec.xid} ({dec.subcode})**: Link `{dec.link}`, "
+                            f"`IntrInfo={dec.intr_info}` → `{dec.severity}` ({dec.hw_sw}) | "
+                            f"Action: `{dec.in_operation_action}` / `{dec.investigatory_action}`."
+                        )
 
     if target_xids:
         lines.append("\n**Referensi Katalog XID (`Xid-Catalog.xlsx`)**:")
@@ -415,7 +586,9 @@ async def answer_chatbot(
     diag_xids = sorted({ev.code for ev in diagnosis.xid_events}) if diagnosis else []
     ref_xids = sorted(set(mentioned_xids or diag_xids))
 
-    if runtime_ai_config.active_api_key:
+    if runtime_ai_config.active_api_key or runtime_ai_config.active_qwen_api_key or is_qwen_cli_available() or any(
+        h in runtime_ai_config.active_qwen_base_url.lower() for h in ("localhost", "127.0.0.1")
+    ):
         ctx_parts: List[str] = []
         if diagnosis:
             ctx_parts.append(
@@ -446,12 +619,12 @@ async def answer_chatbot(
             f"RIWAYAT CHAT:\n{hist_text}\n\n"
             f"PERTANYAAN USER:\n{question}"
         )
-        gem = await _call_gemini(system_inst, prompt, temperature=0.25, json_mode=False)
-        if gem:
-            answer_text, model_name = gem
+        ai_res = await _call_ai_provider(system_inst, prompt, temperature=0.25, json_mode=False)
+        if ai_res:
+            answer_text, ai_mode_name, model_name = ai_res
             return ChatResponse(
                 answer=answer_text,
-                ai_mode="gemini_api",
+                ai_mode=ai_mode_name,
                 ai_model=model_name,
                 referenced_xids=ref_xids,
                 timestamp=now_iso,

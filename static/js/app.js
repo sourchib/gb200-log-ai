@@ -3,6 +3,7 @@
   "use strict";
 
   const state = {
+    activePlatform: "gb200",
     queuedFiles: [],
     currentDiagnosis: null,
     selectedExcerpts: new Set(),
@@ -124,20 +125,114 @@
     }
   }
 
-  // Tabs
+  // Tabs & Sidebar Platform Navigation
   function switchTab(tabName) {
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === tabName;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", String(active));
     });
+    $("tabDashboard")?.classList.toggle("active", tabName === "dashboard");
     $("tabTriage").classList.toggle("active", tabName === "triage");
     $("tabGenChat").classList.toggle("active", tabName === "genchat");
+    if (tabName === "dashboard") loadDashboard();
+  }
+
+  function applyPlatformContext(platform) {
+    if (!platform || platform === "all") return;
+    state.activePlatform = platform;
+    if (platform === "kaytus") {
+      if ($("rackIdentityInput").value === "CGK3A-RACK04-TRAY02") {
+        $("rackIdentityInput").value = "KAYTUS-NF5468-NODE01";
+      }
+      if ($("genRackInput").value === "CGK3A-RACK04-TRAY02") {
+        $("genRackInput").value = "KAYTUS-NF5468-NODE01";
+      }
+      $("testSampleBtn").textContent = "Uji Sample KAYTUS";
+      if ($("genPanelTitle")) $("genPanelTitle").textContent = "Live Log Generator KAYTUS Server (Real-Time)";
+      if ($("genScenarioLabel")) $("genScenarioLabel").textContent = "Skenario Insiden KAYTUS Server";
+      if ($("sopSectionTitle")) $("sopSectionTitle").textContent = "Urutan SOP & Action Taken (KAYTUS SOP & SNMP Trap V1.0)";
+      if ($("chatbotTitle")) $("chatbotTitle").textContent = "Chatbot AI Teknis KAYTUS Server";
+      if ($("chatbotSubtitle")) $("chatbotSubtitle").textContent = "Terintegrasi Gemini API + Konteks SNMP Trap & OID Library V1.0";
+      if ($("chatInput")) $("chatInput").placeholder = "Tanyakan soal SNMP Trap, OID, SEL, SDR, atau SOP KAYTUS...";
+    } else {
+      if ($("rackIdentityInput").value === "KAYTUS-NF5468-NODE01") {
+        $("rackIdentityInput").value = "CGK3A-RACK04-TRAY02";
+      }
+      if ($("genRackInput").value === "KAYTUS-NF5468-NODE01") {
+        $("genRackInput").value = "CGK3A-RACK04-TRAY02";
+      }
+      $("testSampleBtn").textContent = "Uji Sample GB200";
+      if ($("genPanelTitle")) $("genPanelTitle").textContent = "Live Log Generator GB200 (Real-Time)";
+      if ($("genScenarioLabel")) $("genScenarioLabel").textContent = "Skenario Insiden GB200";
+      if ($("sopSectionTitle")) $("sopSectionTitle").textContent = "Urutan SOP & Action Taken (Xid-Catalog.xlsx)";
+      if ($("chatbotTitle")) $("chatbotTitle").textContent = "Chatbot AI Teknis GB200";
+      if ($("chatbotSubtitle")) $("chatbotSubtitle").textContent = "Terintegrasi Gemini API + Konteks Xid-Catalog.xlsx & Diagnosa Aktif";
+      if ($("chatInput")) $("chatInput").placeholder = "Tanyakan soal XID, SEL, SDR, atau langkah SOP pemulihan...";
+    }
+    loadScenarios(platform);
   }
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
+
+  document.querySelectorAll("[data-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nav = btn.dataset.nav;
+      const plat = btn.dataset.platform;
+      document.querySelectorAll(".side-nav-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.nav === nav && b.dataset.platform === plat);
+      });
+      applyPlatformContext(plat);
+      switchTab(nav);
+    });
+  });
+
+  async function loadDashboard() {
+    try {
+      const resp = await fetch("/api/dashboard/summary");
+      const data = await resp.json();
+      $("kpiTotal").textContent = String(data.total_diagnoses ?? 0);
+      $("kpiHigh").textContent = String(data.severity_counts?.HIGH ?? 0);
+      $("kpiGb200").textContent = String(data.platform_counts?.gb200 ?? 0);
+      $("kpiKaytus").textContent = String(data.platform_counts?.kaytus ?? 0);
+
+      const recent = data.recent || [];
+      if (!recent.length) {
+        $("dashRecentList").innerHTML = `<div class="empty-state compact">Belum ada diagnosa tersimpan.</div>`;
+        return;
+      }
+      $("dashRecentList").innerHTML = recent
+        .map(
+          (it) => `
+        <div class="history-item" data-dash-id="${escapeHtml(it.id)}" style="margin-bottom:8px;">
+          <div class="history-main">
+            <div class="history-top">
+              ${severityBadge(it.overall_severity)}
+              <span class="history-rack">${escapeHtml(it.rack_identity)}</span>
+              ${(it.xid_codes || []).map((c) => `<span class="badge cat-badge">XID ${c}</span>`).join("")}
+            </div>
+            <div class="history-sub">${escapeHtml(String(it.executive_summary_short || "").replace(/\*\*/g, ""))}</div>
+          </div>
+          <span class="history-time">${escapeHtml(it.created_at.replace("T", " ").slice(0, 19))}</span>
+        </div>`
+        )
+        .join("");
+
+      $("dashRecentList").querySelectorAll("[data-dash-id]").forEach((el) => {
+        el.addEventListener("click", async () => {
+          const res = await fetch(`/api/history/${encodeURIComponent(el.dataset.dashId)}`);
+          if (res.ok) {
+            renderDiagnosis(await res.json());
+            switchTab("triage");
+          }
+        });
+      });
+    } catch (_) {}
+  }
+
+  $("refreshDashBtn")?.addEventListener("click", loadDashboard);
 
   // Evidence sub-tabs
   document.querySelectorAll(".ev-tab").forEach((btn) => {
@@ -460,6 +555,22 @@
       const resp = await fetch("/api/history");
       const items = await resp.json();
       if (clearAllBtn) clearAllBtn.disabled = !items.length;
+      const chatSel = $("chatRackSelect");
+      if (chatSel) {
+        if (!items.length) {
+          chatSel.innerHTML = `<option value="">(Belum ada diagnosa)</option>`;
+        } else {
+          chatSel.innerHTML = items
+            .map(
+              (it) =>
+                `<option value="${escapeHtml(it.id)}">${escapeHtml(it.rack_identity)} (${escapeHtml(it.overall_severity)} • ${it.created_at.slice(0, 16).replace("T", " ")})</option>`
+            )
+            .join("");
+          if (state.currentDiagnosis?.id) {
+            chatSel.value = state.currentDiagnosis.id;
+          }
+        }
+      }
       if (!items.length) {
         list.innerHTML = `<div class="empty-state compact">Belum ada riwayat hasil diagnosa.</div>`;
         return;
@@ -616,8 +727,13 @@
     const timer = setTimeout(() => controller.abort(), 120000);
     try {
       const fd = new FormData();
-      fd.append("rack_identity", $("rackIdentityInput").value.trim() || "CGK3A-RACK04-TRAY02");
+      fd.append(
+        "rack_identity",
+        $("rackIdentityInput").value.trim() ||
+          (state.activePlatform === "kaytus" ? "KAYTUS-NF5468-NODE01" : "CGK3A-RACK04-TRAY02")
+      );
       fd.append("disable_redaction", String($("disableRedactionChk").checked));
+      fd.append("platform", state.activePlatform || "gb200");
 
       const resp = await fetch("/api/triage/sample", {
         method: "POST",
@@ -678,13 +794,14 @@
     }
   });
 
-  async function loadScenarios() {
+  async function loadScenarios(platform = state.activePlatform || "gb200") {
     try {
-      const resp = await fetch("/api/generator/scenarios");
+      const resp = await fetch(`/api/generator/scenarios?platform=${encodeURIComponent(platform)}`);
       const scenarios = await resp.json();
       $("genScenarioSelect").innerHTML = Object.entries(scenarios)
         .map(([k, label]) => `<option value="${escapeHtml(k)}">${escapeHtml(label)}</option>`)
         .join("");
+      $("genCustomXidGroup").hidden = $("genScenarioSelect").value !== "custom";
     } catch (_) {
       $("genScenarioSelect").innerHTML = `<option value="nvlink5_si_disruption">NVLink5 SI Disruption</option>`;
     }
@@ -800,15 +917,29 @@
 
   // Chatbot AI
   function updateChatContextBanner() {
-    $("chatActiveDiagLabel").textContent = state.currentDiagnosis
-      ? `${state.currentDiagnosis.rack_identity} (${state.currentDiagnosis.overall_severity})`
-      : state.customChatContext
-      ? "Log Generator Terlampir"
-      : "Belum ada diagnosa";
+    const chatSel = $("chatRackSelect");
+    if (chatSel && state.currentDiagnosis?.id) {
+      chatSel.value = state.currentDiagnosis.id;
+    }
 
     const cnt = state.selectedExcerpts.size + (state.customChatContext ? 1 : 0);
     $("chatExcerptsCountLabel").textContent = `${cnt} cuplikan/konteks terlampir`;
   }
+
+  $("chatRackSelect").addEventListener("change", async () => {
+    const id = $("chatRackSelect").value;
+    if (!id) {
+      state.currentDiagnosis = null;
+      updateChatContextBanner();
+      return;
+    }
+    const res = await fetch(`/api/history/${encodeURIComponent(id)}`);
+    if (res.ok) {
+      const diag = await res.json();
+      renderDiagnosis(diag);
+      showToast(`Konteks Chatbot diganti ke rack ${diag.rack_identity}.`, "info");
+    }
+  });
 
   function appendChatMessage(role, content, meta = "") {
     const box = $("chatMessages");
@@ -880,13 +1011,22 @@
       const resp = await fetch("/api/config/ai");
       const cfg = await resp.json();
       $("aiStatusDot").classList.toggle("online", cfg.configured);
-      $("aiStatusText").textContent = cfg.configured
-        ? `Gemini (${cfg.model})`
-        : "AI: Local Fallback";
-      $("cfgSourceVal").textContent = cfg.source;
-      $("cfgMaskedVal").textContent = cfg.masked_key || "(belum diisi)";
+      let label = "AI: Local Fallback";
+      if (cfg.provider === "qwen_api" || (cfg.provider === "auto" && cfg.qwen_configured)) {
+        label = `Qwen (${cfg.qwen_model})`;
+      } else if (cfg.provider === "qwen_cli" || (cfg.provider === "auto" && cfg.qwen_cli_available)) {
+        label = "Qwen Code CLI";
+      } else if (cfg.configured) {
+        label = `Gemini (${cfg.model})`;
+      }
+      $("aiStatusText").textContent = label;
+      $("cfgSourceVal").textContent = `${cfg.source} (${cfg.provider})`;
+      $("cfgQwenCliVal").textContent = cfg.qwen_cli_available ? "Terdeteksi" : "Tidak terpasang";
+      $("cfgProviderSelect").value = cfg.provider || "auto";
+      $("cfgQwenBaseUrlInput").value = cfg.qwen_base_url || "";
+      $("cfgQwenModelSelect").value = cfg.qwen_model || "qwen-plus";
       $("cfgModelSelect").value = cfg.model;
-      $("chatModeBadge").textContent = cfg.configured ? `GEMINI (${cfg.model})` : "LOCAL FALLBACK";
+      $("chatModeBadge").textContent = cfg.configured ? label.toUpperCase() : "LOCAL FALLBACK";
     } catch (_) {}
   }
 
@@ -903,9 +1043,15 @@
 
   $("saveAiConfigBtn").addEventListener("click", async () => {
     const key = $("cfgApiKeyInput").value.trim();
-    const model = $("cfgModelSelect").value;
-    const payload = { model };
+    const qwenKey = $("cfgQwenKeyInput").value.trim();
+    const payload = {
+      provider: $("cfgProviderSelect").value,
+      model: $("cfgModelSelect").value,
+      qwen_base_url: $("cfgQwenBaseUrlInput").value.trim() || null,
+      qwen_model: $("cfgQwenModelSelect").value,
+    };
     if (key) payload.api_key = key;
+    if (qwenKey) payload.qwen_api_key = qwenKey;
     const resp = await fetch("/api/config/ai", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -913,9 +1059,10 @@
     });
     if (resp.ok) {
       $("cfgApiKeyInput").value = "";
+      $("cfgQwenKeyInput").value = "";
       await refreshAiConfig();
       $("aiConfigModal").hidden = true;
-      showToast("Konfigurasi Gemini API diperbarui.", "success");
+      showToast("Konfigurasi AI Provider diperbarui.", "success");
     }
   });
 

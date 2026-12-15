@@ -205,14 +205,26 @@ class ChatResponse(BaseModel):
 
 
 class AIConfigRequest(BaseModel):
+    provider: Optional[str] = None
     api_key: Optional[str] = None
     model: Optional[str] = None
+    qwen_api_key: Optional[str] = None
+    qwen_base_url: Optional[str] = None
+    qwen_model: Optional[str] = None
     clear_override: bool = False
 
 
 class AIConfigResponse(BaseModel):
     configured: bool
+    provider: str
     source: str
     model: str
     masked_key: str
-    available_models: List[str]
+    qwen_configured: bool = False
+    qwen_cli_available: bool = False
+    qwen_base_url: str = ""
+    qwen_model: str = "qwen-plus"
+    qwen_masked_key: str = ""
+    available_providers: List[str] = Field(default_factory=list)
+    available_models: List[str] = Field(default_factory=list)
+    available_qwen_models: List[str] = Field(default_factory=list)

@@ -85,3 +85,55 @@ Tray_Total_Power | 5380 Watts     | ok
             tf.addfile(ti, io.BytesIO(raw))
 
     return [(f"sample_{rack_identity}_gb200.tar.gz", tar_buf.getvalue())]
+
+
+def build_sample_kaytus_bundle(rack_identity: str = "KAYTUS-NF5468-NODE01") -> List[Tuple[str, bytes]]:
+    """Build an in-memory .tar.gz KAYTUS Server OneKeyLog + SEL + SDR + XID bundle."""
+    local_now = datetime.now().astimezone()
+    now = local_now.isoformat(timespec="seconds")
+    sel_date = local_now.strftime("%m/%d/%Y")
+    sel_time = local_now.strftime("%H:%M:%S")
+
+    onekeylog = f"""[KAYTUS ONEKEYLOG COLLECTOR]
+Vendor=KAYTUS
+Model=NF5468G7
+Node_Identity={rack_identity}
+Collected_At={now}
+BMC_IP=10.140.55.12
+BMC_MAC=70:85:c2:4a:91:08
+BMC_Firmware=6.12.04-kaytus-openbmc
+PSU_Status=DEGRADED (PSU2 AC Lost, Redundancy Lost)
+PCIe_Riser2=Slot3 Link Down / AER Uncorrectable
+"""
+
+    bmc_sel = f"""0x0801 | {sel_date} | {sel_time} | Power Supply | PSU2_Status | Power Supply AC Lost / Redundancy Lost | Critical
+0x0802 | {sel_date} | {sel_time} | PCI Express | Riser2_Slot3 | PCIe Fatal AER / Surprise Link Down | Critical
+"""
+
+    sdr_log = """Sys_Inlet_Temp   | 41.2 degrees C | nc
+CPU0_Core_Temp   | 85.0 degrees C | ok
+PSU1_Power_Out   | 1820 Watts     | ok
+PSU2_Power_Out   | 0 Watts        | cr
+Fan_Sys_01       | 14100 RPM      | ok
+"""
+
+    dmesg = f"""{now} {rack_identity} kernel: pcieport 0000:80:01.0: AER: Uncorrected (Fatal) error received: 0000:81:00.0
+{now} {rack_identity} kernel: NVRM: Xid (PCI:0000:81:00.0): 79, GPU has fallen off the bus
+{now} {rack_identity} kernel: NVRM: Xid (PCI:0000:81:00.0): 154, GPU recovery action changed from 0x0 (None) to 0x2 (Node Reboot Required)
+"""
+
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w:gz") as tf:
+        files_map = {
+            f"{rack_identity}/onekeylog_kaytus.txt": onekeylog,
+            f"{rack_identity}/kaytus_bmc_sel.log": bmc_sel,
+            f"{rack_identity}/kaytus_sdr_sensors.out": sdr_log,
+            f"{rack_identity}/dmesg_pcie_xid.log": dmesg,
+        }
+        for fname, content in files_map.items():
+            raw = content.encode("utf-8")
+            ti = tarfile.TarInfo(name=fname)
+            ti.size = len(raw)
+            tf.addfile(ti, io.BytesIO(raw))
+
+    return [(f"sample_{rack_identity}_kaytus.tar.gz", tar_buf.getvalue())]

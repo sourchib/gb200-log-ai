@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{APP_TITLE}}</title>
-  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=20261216" />
 </head>
 <body>
   <div class="app-shell">
@@ -26,6 +26,9 @@
       </div>
 
       <nav class="topbar-tabs" role="tablist" aria-label="Navigasi Mode Aplikasi">
+        <button class="tab-btn" id="tabBtnDashboard" data-tab="dashboard" role="tab" aria-selected="false">
+          <span class="tab-dot"></span> Dashboard
+        </button>
         <button class="tab-btn active" id="tabBtnTriage" data-tab="triage" role="tab" aria-selected="true">
           <span class="tab-dot"></span> Log Collector &amp; Analisa
         </button>
@@ -39,10 +42,6 @@
           <span class="ai-dot online" id="serverHealthDot"></span>
           <span id="serverHealthText">Server: Online</span>
         </div>
-        <div class="status-pill" id="catalogStatusPill" title="Sumber aturan XID">
-          <span class="pill-label">Catalog:</span>
-          <span class="pill-value" id="catalogSourceLabel">{{CATALOG_SOURCE}}</span>
-        </div>
         <button class="btn-config" id="openAiConfigBtn" type="button" title="Konfigurasi Gemini API Key &amp; Model">
           <span class="ai-dot" id="aiStatusDot"></span>
           <span id="aiStatusText">AI Config</span>
@@ -50,8 +49,89 @@
       </div>
     </header>
 
+    <!-- Workspace with Sidebar -->
+    <div class="workspace-shell">
+      <aside class="app-sidebar" aria-label="Menu Platform & Generator">
+        <div class="sidebar-group">
+          <div class="sidebar-label">RINGKASAN</div>
+          <button type="button" class="side-nav-btn" data-nav="dashboard" data-platform="all">
+            <span>📊</span> Dashboard Ringkasan
+          </button>
+        </div>
+
+        <div class="sidebar-group">
+          <div class="sidebar-label">NVIDIA GB200 NVL72</div>
+          <button type="button" class="side-nav-btn active" data-nav="triage" data-platform="gb200">
+            <span>📥</span> Collector &amp; Analisa GB200
+          </button>
+          <button type="button" class="side-nav-btn" data-nav="genchat" data-platform="gb200">
+            <span>⚡</span> Generate Log GB200
+          </button>
+        </div>
+
+        <div class="sidebar-group">
+          <div class="sidebar-label">KAYTUS SERVER (NF5468/G7)</div>
+          <button type="button" class="side-nav-btn" data-nav="triage" data-platform="kaytus">
+            <span>🖥️</span> Collector &amp; Analisa KAYTUS
+          </button>
+          <button type="button" class="side-nav-btn" data-nav="genchat" data-platform="kaytus">
+            <span>⚡</span> Generate Log KAYTUS
+          </button>
+        </div>
+      </aside>
+
     <!-- Main Content -->
     <main class="main-workspace">
+      <!-- TAB 0: Dashboard Ringkasan -->
+      <section class="tab-pane" id="tabDashboard">
+        <div class="dashboard-kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Total Diagnosa</span>
+            <strong class="kpi-value" id="kpiTotal">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Severity HIGH</span>
+            <strong class="kpi-value kpi-high" id="kpiHigh">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">NVIDIA GB200</span>
+            <strong class="kpi-value kpi-green" id="kpiGb200">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">KAYTUS Server</span>
+            <strong class="kpi-value kpi-blue" id="kpiKaytus">0</strong>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-bottom:18px;">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Aksi Cepat Pengambilan &amp; Generate Log</h2>
+              <p class="panel-caption">Pilih platform server untuk pengambilan log atau simulasi live log</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="refreshDashBtn">↻ Refresh</button>
+          </div>
+          <div class="panel-body dash-quick-actions">
+            <button type="button" class="btn btn-primary" data-nav="triage" data-platform="gb200">📥 Collector GB200</button>
+            <button type="button" class="btn btn-secondary" data-nav="genchat" data-platform="gb200">⚡ Generate Log GB200</button>
+            <button type="button" class="btn btn-accent-blue" data-nav="triage" data-platform="kaytus">🖥️ Collector KAYTUS Server</button>
+            <button type="button" class="btn btn-ghost" data-nav="genchat" data-platform="kaytus">⚡ Generate Log KAYTUS</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Diagnosa Terbaru (GB200 &amp; KAYTUS Server)</h2>
+              <p class="panel-caption">Klik baris untuk membuka hasil analisa lengkap</p>
+            </div>
+          </div>
+          <div class="panel-body" id="dashRecentList">
+            <div class="empty-state compact">Memuat ringkasan dashboard...</div>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 1: Log Collector & Analisa -->
       <section class="tab-pane active" id="tabTriage">
         <div class="triage-grid">
@@ -249,7 +329,7 @@
                   <div class="diag-card">
                     <div class="diag-card-header">
                       <span class="card-accent amber"></span>
-                      <h3>Urutan SOP &amp; Action Taken (Xid-Catalog.xlsx)</h3>
+                      <h3 id="sopSectionTitle">Urutan SOP &amp; Action Taken (Xid-Catalog.xlsx)</h3>
                     </div>
                     <div class="sop-timeline" id="sopTimeline"></div>
                   </div>
@@ -279,7 +359,7 @@
           <section class="panel generator-panel">
             <div class="panel-header">
               <div>
-                <h2 class="panel-title">Live Log Generator GB200 (Real-Time)</h2>
+                <h2 class="panel-title" id="genPanelTitle">Live Log Generator GB200 (Real-Time)</h2>
                 <p class="panel-caption">Simulasi log SEL, SDR, onekeylog, nvidia-bug-report &amp; XID berbasis ISO-8601 live time</p>
               </div>
               <div class="live-clock-pill" id="liveClockPill">
@@ -295,7 +375,7 @@
                   <input type="text" id="genRackInput" class="form-control" value="{{DEFAULT_RACK}}" />
                 </div>
                 <div class="form-group">
-                  <label class="form-label" for="genScenarioSelect">Skenario Insiden GB200</label>
+                  <label class="form-label" id="genScenarioLabel" for="genScenarioSelect">Skenario Insiden GB200</label>
                   <select id="genScenarioSelect" class="form-control"></select>
                 </div>
               </div>
@@ -334,14 +414,19 @@
           <section class="panel chatbot-panel">
             <div class="panel-header">
               <div>
-                <h2 class="panel-title">Chatbot AI Teknis GB200</h2>
-                <p class="panel-caption">Terintegrasi Gemini API + Konteks Xid-Catalog.xlsx &amp; Diagnosa Aktif</p>
+                <h2 class="panel-title" id="chatbotTitle">Chatbot AI Teknis GB200</h2>
+                <p class="panel-caption" id="chatbotSubtitle">Terintegrasi Gemini API + Konteks Xid-Catalog.xlsx &amp; Diagnosa Aktif</p>
               </div>
               <span class="badge badge-info" id="chatModeBadge">READY</span>
             </div>
 
             <div class="chat-context-strip" id="chatContextStrip">
-              <span>Konteks aktif: <strong id="chatActiveDiagLabel">Belum ada diagnosa</strong></span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span>Konteks Rack:</span>
+                <select id="chatRackSelect" class="form-control" style="width:auto;padding:3px 8px;font-size:12px;">
+                  <option value="">(Belum ada diagnosa)</option>
+                </select>
+              </div>
               <span id="chatExcerptsCountLabel">0 cuplikan terlampir</span>
             </div>
 
@@ -375,41 +460,75 @@
         </div>
       </section>
     </main>
+    </div>
   </div>
 
   <!-- Modal: Konfigurasi Gemini API -->
   <div class="modal-backdrop" id="aiConfigModal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
       <div class="modal-header">
-        <h3 id="aiModalTitle">Konfigurasi Gemini API &amp; Model AI</h3>
+        <h3 id="aiModalTitle">Konfigurasi AI Provider (Qwen / Gemini)</h3>
         <button type="button" class="modal-close" id="closeAiConfigBtn">&times;</button>
       </div>
       <div class="modal-body">
         <p class="modal-desc">
-          Secara default aplikasi membaca <code>GEMINI_API_KEY</code> dari environment variable.
-          Anda dapat mengatur atau mengganti API key sementara melalui panel ini (disimpan di memori server, tidak pernah dicatat ke log).
-          Jika kosong/offline, aplikasi otomatis menggunakan engine fallback lokal berbasis <code>Xid-Catalog.xlsx</code>.
+          Pilih provider AI untuk Chatbot &amp; Triase: <strong>Qwen API</strong> (DashScope / Ollama / vLLM),
+          <strong>Qwen Code CLI</strong> (<code>qwen -p</code> setelah <code>/auth</code>), atau <strong>Gemini API</strong>.
+          Jika kosong/offline, aplikasi otomatis memakai fallback lokal berbasis <code>Xid-Catalog.xlsx</code>.
         </p>
 
         <div class="config-status-box" id="aiConfigStatusBox">
-          <div>Sumber Aktif: <strong id="cfgSourceVal">-</strong></div>
-          <div>API Key: <code id="cfgMaskedVal">-</code></div>
+          <div>Sumber: <strong id="cfgSourceVal">-</strong></div>
+          <div>Qwen CLI: <code id="cfgQwenCliVal">-</code></div>
         </div>
 
         <div class="form-group">
-          <label class="form-label" for="cfgApiKeyInput">Gemini API Key (opsional override)</label>
-          <input type="password" id="cfgApiKeyInput" class="form-control" placeholder="AIzaSy... (kosongkan jika tetap pakai env)" autocomplete="off" />
-        </div>
-
-        <div class="form-group">
-          <label class="form-label" for="cfgModelSelect">Model Gemini</label>
-          <select id="cfgModelSelect" class="form-control">
-            <option value="gemini-3.5-flash">gemini-3.5-flash</option>
-            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
-            <option value="gemini-flash-latest">gemini-flash-latest</option>
-            <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+          <label class="form-label" for="cfgProviderSelect">AI Provider Aktif</label>
+          <select id="cfgProviderSelect" class="form-control">
+            <option value="auto">Auto (Qwen API → Qwen CLI → Gemini → Local)</option>
+            <option value="qwen_api">Qwen API (DashScope / OpenAI-Compatible / Ollama)</option>
+            <option value="qwen_cli">Qwen Code CLI (qwen -p headless)</option>
+            <option value="gemini">Gemini API</option>
           </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="cfgQwenKeyInput">Qwen / DashScope API Key <small>(opsional untuk Ollama lokal)</small></label>
+          <input type="password" id="cfgQwenKeyInput" class="form-control" placeholder="sk-... (tersimpan: )" autocomplete="off" />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="cfgQwenBaseUrlInput">Qwen Base URL</label>
+            <input type="text" id="cfgQwenBaseUrlInput" class="form-control" placeholder="https://dashscope-intl.aliyuncs.com/compatible-mode/v1" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="cfgQwenModelSelect">Model Qwen</label>
+            <select id="cfgQwenModelSelect" class="form-control">
+              <option value="qwen-plus">qwen-plus</option>
+              <option value="qwen-max">qwen-max</option>
+              <option value="qwen-turbo">qwen-turbo</option>
+              <option value="qwen3-coder-plus">qwen3-coder-plus</option>
+              <option value="qwen2.5-72b-instruct">qwen2.5-72b-instruct</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="cfgApiKeyInput">Gemini API Key (opsional)</label>
+            <input type="password" id="cfgApiKeyInput" class="form-control" placeholder="AIzaSy..." autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="cfgModelSelect">Model Gemini</label>
+            <select id="cfgModelSelect" class="form-control">
+              <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+              <option value="gemini-flash-latest">gemini-flash-latest</option>
+              <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+            </select>
+          </div>
         </div>
       </div>
       <div class="modal-footer">

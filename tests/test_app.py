@@ -221,6 +221,24 @@ class TestFastAPIEndpoints(unittest.TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertNotEqual(r2.json()["source"], "ui_config")
 
+    def test_qwen_provider_config_override(self) -> None:
+        r_q = self.client.post(
+            "/api/config/ai",
+            json={
+                "provider": "qwen_api",
+                "qwen_api_key": "sk-test-qwen-123456",
+                "qwen_base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+                "qwen_model": "qwen3-coder-plus",
+            },
+        )
+        self.assertEqual(r_q.status_code, 200)
+        body = r_q.json()
+        self.assertEqual(body["provider"], "qwen_api")
+        self.assertTrue(body["qwen_configured"])
+        self.assertEqual(body["qwen_model"], "qwen3-coder-plus")
+        self.assertIn("qwen_cli", body["available_providers"])
+        self.client.post("/api/config/ai", json={"clear_override": True})
+
     def test_generator_download_and_storage_clear_all(self) -> None:
         r_dl = self.client.post(
             "/api/generator/download",
@@ -284,6 +302,36 @@ class TestFastAPIEndpoints(unittest.TestCase):
         self.assertEqual(codes, [48])
         self.assertEqual(len(res["sdr_readings"]), 1)
         self.client.delete(f"/api/history/{res['id']}")
+
+    def test_kaytus_server_sample_generator_and_dashboard(self) -> None:
+        r_scen = self.client.get("/api/generator/scenarios?platform=kaytus")
+        self.assertEqual(r_scen.status_code, 200)
+        self.assertIn("kaytus_onekeylog_psu_thermal", r_scen.json())
+
+        r_samp = self.client.post(
+            "/api/triage/sample",
+            data={"rack_identity": "KAYTUS-NF5468-NODE01", "platform": "kaytus"},
+        )
+        self.assertEqual(r_samp.status_code, 200)
+        diag = r_samp.json()
+        self.assertEqual(diag["rack_identity"], "KAYTUS-NF5468-NODE01")
+        self.assertIn("ONEKEYLOG", diag["categories"])
+        self.assertTrue(any(e["code"] == 79 for e in diag["xid_events"]))
+        self.assertTrue(any("[KAYTUS " in s["title"] for s in diag["sop_steps"]))
+        self.assertTrue(any("KAYTUS SNMP Trap Library V1.0" in s["source_rule"] for s in diag["sop_steps"]))
+
+        r_kcat = self.client.get("/api/catalog/kaytus")
+        self.assertEqual(r_kcat.status_code, 200)
+        kcat = r_kcat.json()
+        self.assertEqual(kcat["enterprise_oid"], "1.3.6.1.4.1.37945")
+        self.assertGreaterEqual(len(kcat["trap_alerts"]), 5)
+
+        r_dash = self.client.get("/api/dashboard/summary")
+        self.assertEqual(r_dash.status_code, 200)
+        dash = r_dash.json()
+        self.assertGreaterEqual(dash["platform_counts"]["kaytus"], 1)
+
+        self.client.delete(f"/api/history/{diag['id']}")
 
 
 if __name__ == "__main__":

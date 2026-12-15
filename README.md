@@ -22,11 +22,12 @@ Aplikasi ini dirancang khusus untuk pengambilan log universal (`onekeylog`, `nvi
    - Dilengkapi **fallback katalog bawaan** (`app/fallback_catalog.py`) agar aplikasi tetap berjalan walau file `Xid-Catalog.xlsx` belum diletakkan di folder kerja.
 
 3. **Live Log Generator & Chatbot AI**:
-   - Generator log GB200 berbasis timestamp ISO-8601 *live time* untuk `SEL`, `SDR`, `onekeylog`, `nvidia-bug-report`, dan `XID` dengan mode *Auto-Tick*, unduh `.tar.gz`, serta analisa langsung ke AI Triage.
-   - Chatbot AI terintegrasi Gemini API (`GEMINI_API_KEY` via `.env` atau modal **AI Config** di UI) dengan konteks diagnosa aktif, SOP, dan cuplikan log terpilih.
+   - Generator log GB200 berbasis timestamp ISO-8601 *live time* lokal untuk `SEL`, `SDR`, `onekeylog`, `nvidia-bug-report`, `NVDebug` (`nvdebug_gb200_bundle`), dan `XID` dengan mode *Auto-Tick*, unduh `.tar.gz`, serta analisa langsung ke AI Triage.
+   - Chatbot AI multi-provider (**Gemini API**, **Qwen API / Ollama Lokal**, **Qwen Code CLI**, dan **Local Fallback** otomatis) dengan dropdown **Konteks Rack** (`#chatRackSelect`) agar jawaban selalu terkunci pada file log rack yang dipilih.
 
-4. **Database Ringan (SQLite Saja)**:
-   - Seluruh riwayat hasil diagnosa disimpan otomatis di file SQLite lokal (`data/triage_history.db`) dengan mode WAL (*Write-Ahead Logging*). Tidak memerlukan PostgreSQL, MySQL, atau Redis.
+4. **Database Ringan (SQLite Saja) & Anti-Disconnect**:
+   - Seluruh riwayat hasil diagnosa disimpan otomatis di file SQLite lokal (`data/triage_history.db`) dengan mode WAL (*Write-Ahead Logging*), lengkap dengan tombol **🗑 Hapus** per item dan **🗑 Hapus Semua**.
+   - Dilengkapi supervisor [run_forever.py](file:///Users/mmv/Documents/log-analis/run_forever.py) (`--timeout-keep-alive 65` + auto-restart) dan heartbeat UI.
 
 ---
 
@@ -93,6 +94,45 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
+### Langkah 1B: Setup AI Provider Qwen di Windows (Opsional, Direkomendasikan)
+Aplikasi mendukung **Qwen Code CLI** (`qwen -p`), **Qwen / DashScope API**, **Ollama lokal**, maupun **Gemini API**:
+
+**Opsi 1 — Qwen Code CLI (via PowerShell):**
+```powershell
+irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex
+# Restart PowerShell, lalu jalankan:
+qwen
+# Di dalam sesi qwen ketik /auth untuk login akun Qwen Plus/Pro atau API key
+```
+Lalu di `.env`, set `AI_PROVIDER=qwen_cli` (dan kosongkan `GEMINI_API_KEY=`).
+
+**Opsi 2 — Ollama Lokal di Windows (100% Offline, Tanpa API Key):**
+1. Install Ollama di Windows ([ollama.com/download/windows](https://ollama.com/download/windows)) atau via PowerShell:
+   ```powershell
+   winget install Ollama.Ollama
+   ```
+2. Tarik model Qwen lokal dan pastikan layanan Ollama aktif di port `11434`:
+   ```powershell
+   ollama pull qwen2.5:7b
+   # Cek model terpasang:
+   ollama list
+   ```
+3. Set konfigurasi berikut di file `.env`:
+   ```ini
+   AI_PROVIDER=qwen_api
+   QWEN_API_KEY=
+   QWEN_BASE_URL=http://localhost:11434/v1
+   QWEN_MODEL=qwen2.5:7b
+   GEMINI_API_KEY=
+   ```
+
+**Opsi 3 — Qwen / DashScope Cloud API:**
+- Di `.env` (atau langsung via tombol **AI Config** di UI), isi:
+  - `AI_PROVIDER=qwen_api`
+  - `QWEN_API_KEY=sk-...`
+  - `QWEN_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
+  - `QWEN_MODEL=qwen-plus`
+
 > **Catatan untuk Command Prompt (CMD):**
 > Untuk mengaktifkan venv di CMD, gunakan `.\.venv\Scripts\activate.bat`.
 > Jika `pip install -r requirements.txt` di Windows gagal meng-compile salah satu extra opsional pada `uvicorn[standard]` karena tidak ada C++ Build Tools, install versi pure-Python berikut:
@@ -115,7 +155,14 @@ HOST=0.0.0.0
 PORT=8000
 LOG_LEVEL=INFO
 
-# Opsional: isi Gemini API Key (bisa juga diisi langsung melalui tombol "AI Config" di UI)
+# AI Provider Mode: qwen_cli | qwen_api | auto | gemini
+AI_PROVIDER=qwen_cli
+QWEN_CLI_PATH=qwen
+QWEN_API_KEY=
+QWEN_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+QWEN_MODEL=qwen-plus
+
+# Opsional: isi Gemini API Key jika ingin memakai Gemini
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.5-flash
 

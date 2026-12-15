@@ -26,6 +26,19 @@ class Settings(BaseModel):
     port: int = int(os.getenv("PORT", "8000"))
     log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
 
+    # AI Provider configuration (auto | qwen_api | qwen_cli | gemini)
+    ai_provider: str = os.getenv("AI_PROVIDER", "auto").strip().lower()
+
+    # Qwen / Qwen Code configuration (DashScope / OpenAI-compatible / Ollama / vLLM / Qwen CLI)
+    qwen_api_key: str = (
+        os.getenv("QWEN_API_KEY") or os.getenv("DASHSCOPE_API_KEY") or ""
+    ).strip()
+    qwen_base_url: str = os.getenv(
+        "QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    ).strip().rstrip("/")
+    qwen_model: str = os.getenv("QWEN_MODEL", "qwen-plus").strip()
+    qwen_cli_path: str = os.getenv("QWEN_CLI_PATH", "qwen").strip()
+
     # Gemini API configuration
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash").strip()
@@ -91,24 +104,51 @@ settings.data_dir.mkdir(parents=True, exist_ok=True)
 
 
 class RuntimeAIConfig:
-    """In-memory runtime override for Gemini API key & model configured from UI."""
+    """In-memory runtime override for AI provider (Qwen API, Qwen CLI, Gemini) configured from UI."""
 
     def __init__(self) -> None:
+        self._override_provider: Optional[str] = None
         self._override_api_key: Optional[str] = None
         self._override_model: Optional[str] = None
+        self._override_qwen_api_key: Optional[str] = None
+        self._override_qwen_base_url: Optional[str] = None
+        self._override_qwen_model: Optional[str] = None
 
-    def set_config(self, api_key: Optional[str] = None, model: Optional[str] = None) -> None:
+    def set_config(
+        self,
+        provider: Optional[str] = None,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        qwen_api_key: Optional[str] = None,
+        qwen_base_url: Optional[str] = None,
+        qwen_model: Optional[str] = None,
+    ) -> None:
+        if provider is not None and provider.strip():
+            self._override_provider = provider.strip().lower()
         if api_key is not None:
             cleaned = api_key.strip()
             self._override_api_key = cleaned if cleaned else None
-        if model is not None:
-            cleaned_m = model.strip()
-            if cleaned_m:
-                self._override_model = cleaned_m
+        if model is not None and model.strip():
+            self._override_model = model.strip()
+        if qwen_api_key is not None:
+            cleaned_q = qwen_api_key.strip()
+            self._override_qwen_api_key = cleaned_q if cleaned_q else None
+        if qwen_base_url is not None and qwen_base_url.strip():
+            self._override_qwen_base_url = qwen_base_url.strip().rstrip("/")
+        if qwen_model is not None and qwen_model.strip():
+            self._override_qwen_model = qwen_model.strip()
 
     def clear_override(self) -> None:
+        self._override_provider = None
         self._override_api_key = None
         self._override_model = None
+        self._override_qwen_api_key = None
+        self._override_qwen_base_url = None
+        self._override_qwen_model = None
+
+    @property
+    def active_provider(self) -> str:
+        return self._override_provider or settings.ai_provider
 
     @property
     def active_api_key(self) -> str:
@@ -119,10 +159,26 @@ class RuntimeAIConfig:
         return self._override_model or settings.gemini_model
 
     @property
+    def active_qwen_api_key(self) -> str:
+        return self._override_qwen_api_key or settings.qwen_api_key
+
+    @property
+    def active_qwen_base_url(self) -> str:
+        return self._override_qwen_base_url or settings.qwen_base_url
+
+    @property
+    def active_qwen_model(self) -> str:
+        return self._override_qwen_model or settings.qwen_model
+
+    @property
     def source(self) -> str:
-        if self._override_api_key:
+        if (
+            self._override_provider
+            or self._override_api_key
+            or self._override_qwen_api_key
+        ):
             return "ui_config"
-        if settings.gemini_api_key:
+        if settings.qwen_api_key or settings.gemini_api_key:
             return "environment"
         return "local_fallback"
 

@@ -22,6 +22,15 @@ SCENARIOS: Dict[str, str] = {
     "custom": "Custom XID Selection (Katalog Xid-Catalog.xlsx)",
 }
 
+KAYTUS_SCENARIOS: Dict[str, str] = {
+    "kaytus_onekeylog_psu_thermal": "KAYTUS NF5468/G7: PSU Redundancy Lost & Thermal Spike (OneKeyLog + SEL/SDR)",
+    "kaytus_pcie_gpu_aer": "KAYTUS Server: PCIe Gen5 AER Uncorrectable & GPU XID 79 (OneKeyLog + dmesg)",
+    "kaytus_memory_ecc": "KAYTUS Server: DDR5/DIMM Memory ECC Uncorrectable & BMC SEL Assertion",
+    "kaytus_onekeylog_ecc_pcie": "KAYTUS Server (2TE600612 Onekeylog): Memory Uncorrectable ECC + PCIe Bus Fatal",
+}
+
+ALL_SCENARIOS: Dict[str, str] = {**SCENARIOS, **KAYTUS_SCENARIOS}
+
 
 def _live_ts(offset_sec: int = 0) -> str:
     dt = datetime.now().astimezone() + timedelta(seconds=offset_sec)
@@ -38,8 +47,8 @@ def _ipmi_date_time(offset_sec: int = 0) -> Tuple[str, str]:
 
 def generate_live_gb200_logs(req: GenerateLogRequest) -> GenerateLogResponse:
     rack = (req.rack_identity or "CGK3A-RACK04-TRAY02").strip()
-    scenario = req.scenario if req.scenario in SCENARIOS else "nvlink5_si_disruption"
-    scenario_label = SCENARIOS[scenario]
+    scenario = req.scenario if req.scenario in ALL_SCENARIOS else "nvlink5_si_disruption"
+    scenario_label = ALL_SCENARIOS[scenario]
     now_iso = _live_ts(0)
     d_date, d_time = _ipmi_date_time(0)
     d_date2, d_time2 = _ipmi_date_time(2)
@@ -196,6 +205,101 @@ def generate_live_gb200_logs(req: GenerateLogRequest) -> GenerateLogResponse:
             "  GPU Recovery Action: Node Reboot Required",
             "  PCIe Current Link Speed: Unknown (GPU Unreachable)",
         ])
+
+    elif scenario == "kaytus_onekeylog_ecc_pcie":
+        dmesg_lines.extend(
+            [
+                f"{_live_ts(-5)} {rack} kernel: ipmi_si: KAYTUS BMC SEL Memory Uncorrectable ECC / Memhot - Assert (OID 1.3.6.1.4.1.37945.1.1.0.814849)",
+                f"{_live_ts(-3)} {rack} kernel: pcieport 0000:5d:00.0: AER: Uncorrectable (Fatal) error received - PCIe Bus Fatal Error (OID 1.3.6.1.4.1.37945.1.1.0.1273610)",
+            ]
+        )
+        sel_lines.extend(
+            [
+                f"0x0901 | {_sel_ts(-4)} | Memory | DIMM_A1_Status | Uncorrectable ECC / Memhot - Assert | Critical",
+                f"0x0902 | {_sel_ts(-2)} | PCIe | PCIe_Slot_02 | PCIe Bus Fatal / Uncorrectable Error - Assert | Critical",
+            ]
+        )
+        sdr_lines.extend(
+            [
+                "DIMM_Temp_Max    | 86.0 degrees C | cr",
+                "Sys_Inlet_Temp   | 34.5 degrees C | ok",
+                "PSU0_Status      | 1 | ok",
+                "PSU1_Status      | 1 | ok",
+            ]
+        )
+        onekey_lines.extend(
+            [
+                "CriticalFlag=1",
+                "NONCriticalFlag=1",
+                "Event: Memory Uncorrectable ECC / Memhot - Assert (0x0c6f01)",
+                "Event: PCIe Bus Fatal / Uncorrectable Error - Assert (0x136f0a)",
+            ]
+        )
+        bug_lines.append("KAYTUS Onekeylog IEC_Diag/Maintenance/ipmi/sel_list: Memory ECC + PCIe Bus Fatal")
+    elif scenario == "kaytus_onekeylog_psu_thermal":
+        xid_lines.extend([
+            f"{_live_ts(-1)} {rack} kernel: ipmi_si: BMC Power Supply 2 AC Lost / Redundancy Lost",
+            f"{now_iso} {rack} kernel: NVRM: Xid (PCI:{gpu_slot}): 163, PSHC_DISENGAGED power brake / thermal throttling event on KAYTUS chassis",
+        ])
+        sel_lines.extend([
+            f"0x0801 | {d_date} | {d_time} | Power Supply | PSU2_Status | Power Supply AC Lost / Redundancy Lost | Critical",
+            f"0x0802 | {d_date2} | {d_time2} | Temperature | Sys_Inlet_Temp | Upper Critical going high | Critical",
+        ])
+        sdr_lines.extend([
+            "Sys_Inlet_Temp   | 43.5 degrees C | cr",
+            "CPU0_Core_Temp   | 89.0 degrees C | nc",
+            "PSU1_Power_Out   | 1850 Watts     | ok",
+            "PSU2_Power_Out   | 0 Watts        | cr",
+            "Fan_Sys_01       | 14200 RPM      | ok",
+        ])
+        onekey_extra.extend([
+            "Vendor=KAYTUS",
+            "Model=NF5468G7",
+            "BMC_Firmware=6.12.04-kaytus-openbmc",
+            "PSU_Health=DEGRADED (PSU2 AC Lost, Redundancy Lost)",
+        ])
+        bug_extra.append("  GPU Power Brake: Active due to KAYTUS PSU2 AC Lost")
+
+    elif scenario == "kaytus_pcie_gpu_aer":
+        xid_lines.extend([
+            f"{_live_ts(-2)} {rack} kernel: pcieport 0000:80:01.0: AER: Uncorrected (Fatal) error received: 0000:{gpu_slot[5:]}",
+            f"{_live_ts(-1)} {rack} kernel: NVRM: Xid (PCI:{gpu_slot}): 79, GPU has fallen off the bus",
+            f"{now_iso} {rack} kernel: NVRM: Xid (PCI:{gpu_slot}): 154, GPU recovery action changed from 0x0 (None) to 0x2 (Node Reboot Required)",
+        ])
+        sel_lines.extend([
+            f"0x0811 | {d_date} | {d_time} | PCI Express | Riser2_Slot3 | PCIe Fatal AER / Surprise Link Down | Critical",
+        ])
+        sdr_lines.extend([
+            "Sys_Inlet_Temp   | 27.2 degrees C | ok",
+            "GPU0_Core_Temp   | 0.0 degrees C  | ns",
+            "Tray_Total_Power | 1420 Watts     | ok",
+        ])
+        onekey_extra.extend([
+            "Vendor=KAYTUS",
+            "Model=NF5468G7",
+            "PCIe_Riser2=Slot3 Link Down / AER Fatal Uncorrectable",
+        ])
+        bug_extra.append("  GPU Recovery Action: Node Reboot Required (PCIe Off Bus)")
+
+    elif scenario == "kaytus_memory_ecc":
+        xid_lines.extend([
+            f"{_live_ts(-2)} {rack} kernel: EDAC MC1: 1 UE multi-bit ECC on DIMM_B1 (KAYTUS NF5280G7)",
+            f"{_live_ts(-1)} {rack} kernel: NVRM: Xid (PCI:{gpu_slot}): 48, An uncorrectable double bit error (DBE) detected",
+            f"{now_iso} {rack} kernel: NVRM: Xid (PCI:{gpu_slot}): 64, Row remapping failure",
+        ])
+        sel_lines.extend([
+            f"0x0821 | {d_date} | {d_time} | Memory | DIMM_B1 | Uncorrectable ECC Memory Error | Critical",
+        ])
+        sdr_lines.extend([
+            "Sys_Inlet_Temp   | 26.8 degrees C | ok",
+            "DIMM_B1_Temp     | 54.0 degrees C | ok",
+        ])
+        onekey_extra.extend([
+            "Vendor=KAYTUS",
+            "Model=NF5280G7",
+            "Memory_RAS=DIMM_B1 Uncorrectable ECC asserted in OneKeyLog",
+        ])
+        bug_extra.append("  ECC Uncorrectable Error: Asserted")
 
     else:  # custom
         codes = req.custom_xids or [48, 63, 154]

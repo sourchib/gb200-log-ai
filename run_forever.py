@@ -39,6 +39,17 @@ def _disable_windows_quick_edit() -> None:
 def main() -> int:
     _disable_windows_quick_edit()
 
+    try:
+        import fastapi  # noqa: F401
+        import uvicorn  # noqa: F401
+    except ImportError as exc:
+        print(
+            f"[supervisor] Missing dependency ({exc}). "
+            f"Run: \"{sys.executable}\" -m pip install -r requirements.txt",
+            flush=True,
+        )
+        return 1
+
     host = os.getenv("HOST", "0.0.0.0")
     port = os.getenv("PORT", "8000")
     log_level = os.getenv("LOG_LEVEL", "info").lower()

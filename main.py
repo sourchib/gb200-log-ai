@@ -17,12 +17,24 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__
 from app.ai_service import (
     AVAILABLE_GEMINI_MODELS,
+    AVAILABLE_PROVIDERS,
+    AVAILABLE_QWEN_MODELS,
     answer_chatbot,
     compute_overall_severity,
+    is_qwen_cli_available,
     synthesize_triage,
 )
 from app.config import BASE_DIR, logger, runtime_ai_config, settings
+from app.kaytus_catalog import (
+    KAYTUS_ENTERPRISE_OID,
+    KAYTUS_OID_GROUPS,
+    KAYTUS_TRAP_ALERTS,
+    build_kaytus_sop_steps,
+    match_kaytus_traps,
+)
 from app.log_generator import (
+    ALL_SCENARIOS,
+    KAYTUS_SCENARIOS,
     SCENARIOS,
     generate_live_gb200_logs,
     package_generated_tar_gz,
@@ -40,7 +52,7 @@ from app.models import (
     Xid144150DecodeResult,
     XidEvent,
 )
-from app.sample_data import build_sample_gb200_bundle
+from app.sample_data import build_sample_gb200_bundle, build_sample_kaytus_bundle
 from app.storage import storage
 from app.xid_catalog import catalog_engine
 
@@ -161,6 +173,19 @@ async def _run_triage_pipeline(
         has_sel_critical=has_sel_critical,
     )
 
+    kaytus_blob = "\n".join(
+        [rack_identity]
+        + [str(x) for x in parsed.get("sel_events", [])]
+        + [str(x) for x in parsed.get("sdr_readings", [])]
+        + [str(x) for x in parsed.get("onekeylog_highlights", [])]
+        + [str(x) for x in parsed.get("excerpts", [])]
+    )
+    if "kaytus" in kaytus_blob.lower():
+        matched_traps = match_kaytus_traps(kaytus_blob)
+        kaytus_steps = build_kaytus_sop_steps(matched_traps, start_step=1)
+        if kaytus_steps:
+            sop_steps = kaytus_steps
+
     overall_sev = compute_overall_severity(
         xids=xid_events,
         policies=policy_matches,
@@ -235,16 +260,31 @@ async def health() -> Dict[str, object]:
     }
 
 
-@app.get("/api/config/ai", response_model=AIConfigResponse)
-async def get_ai_config() -> AIConfigResponse:
-    key = runtime_ai_config.active_api_key
+def _build_ai_config_response() -> AIConfigResponse:
+    gem_key = runtime_ai_config.active_api_key
+    qwen_key = runtime_ai_config.active_qwen_api_key
+    qwen_cli_ok = is_qwen_cli_available()
+    configured = bool(gem_key or qwen_key or qwen_cli_ok)
     return AIConfigResponse(
-        configured=bool(key),
+        configured=configured,
+        provider=runtime_ai_config.active_provider,
         source=runtime_ai_config.source,
         model=runtime_ai_config.active_model,
-        masked_key=_mask_key(key),
+        masked_key=_mask_key(gem_key),
+        qwen_configured=bool(qwen_key),
+        qwen_cli_available=qwen_cli_ok,
+        qwen_base_url=runtime_ai_config.active_qwen_base_url,
+        qwen_model=runtime_ai_config.active_qwen_model,
+        qwen_masked_key=_mask_key(qwen_key),
+        available_providers=AVAILABLE_PROVIDERS,
         available_models=AVAILABLE_GEMINI_MODELS,
+        available_qwen_models=AVAILABLE_QWEN_MODELS,
     )
+
+
+@app.get("/api/config/ai", response_model=AIConfigResponse)
+async def get_ai_config() -> AIConfigResponse:
+    return _build_ai_config_response()
 
 
 @app.post("/api/config/ai", response_model=AIConfigResponse)
@@ -252,16 +292,19 @@ async def update_ai_config(req: AIConfigRequest) -> AIConfigResponse:
     if req.clear_override:
         runtime_ai_config.clear_override()
     else:
-        runtime_ai_config.set_config(api_key=req.api_key, model=req.model)
-    key = runtime_ai_config.active_api_key
-    logger.info(f"AI config updated: source={runtime_ai_config.source}, model={runtime_ai_config.active_model}")
-    return AIConfigResponse(
-        configured=bool(key),
-        source=runtime_ai_config.source,
-        model=runtime_ai_config.active_model,
-        masked_key=_mask_key(key),
-        available_models=AVAILABLE_GEMINI_MODELS,
+        runtime_ai_config.set_config(
+            provider=req.provider,
+            api_key=req.api_key,
+            model=req.model,
+            qwen_api_key=req.qwen_api_key,
+            qwen_base_url=req.qwen_base_url,
+            qwen_model=req.qwen_model,
+        )
+    logger.info(
+        f"AI config updated: provider={runtime_ai_config.active_provider}, "
+        f"source={runtime_ai_config.source}"
     )
+    return _build_ai_config_response()
 
 
 @app.post("/api/triage/analyze", response_model=DiagnosisResult)
@@ -314,9 +357,16 @@ async def analyze_logs(
 async def analyze_sample(
     rack_identity: str = Form(default=settings.default_rack_identity),
     disable_redaction: bool = Form(default=False),
+    platform: str = Form(default="gb200"),
 ) -> DiagnosisResult:
-    rack = rack_identity.strip() or settings.default_rack_identity
-    sample_inputs = build_sample_gb200_bundle(rack)
+    plat = (platform or "gb200").strip().lower()
+    default_rack = "KAYTUS-NF5468-NODE01" if plat == "kaytus" else settings.default_rack_identity
+    rack = rack_identity.strip() or default_rack
+    sample_inputs = (
+        build_sample_kaytus_bundle(rack)
+        if plat == "kaytus"
+        else build_sample_gb200_bundle(rack)
+    )
     return await _run_triage_pipeline(
         raw_inputs=sample_inputs,
         rack_identity=rack,
@@ -378,9 +428,42 @@ async def lookup_xid_catalog(code: int) -> Dict[str, object]:
     return catalog_engine.lookup_xid(code)
 
 
+@app.get("/api/catalog/kaytus")
+async def get_kaytus_catalog() -> Dict[str, object]:
+    return {
+        "enterprise_oid": KAYTUS_ENTERPRISE_OID,
+        "oid_groups": KAYTUS_OID_GROUPS,
+        "trap_alerts": KAYTUS_TRAP_ALERTS,
+    }
+
+
+@app.get("/api/dashboard/summary")
+async def get_dashboard_summary() -> Dict[str, object]:
+    items = storage.list_history(limit=200)
+    sev_counts = {"HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+    gb200_count = 0
+    kaytus_count = 0
+    for it in items:
+        sev_counts[it.overall_severity] = sev_counts.get(it.overall_severity, 0) + 1
+        if "kaytus" in it.rack_identity.lower():
+            kaytus_count += 1
+        else:
+            gb200_count += 1
+    return {
+        "total_diagnoses": len(items),
+        "severity_counts": sev_counts,
+        "platform_counts": {"gb200": gb200_count, "kaytus": kaytus_count},
+        "recent": [it.model_dump() for it in items[:8]],
+    }
+
+
 @app.get("/api/generator/scenarios")
-async def get_generator_scenarios() -> Dict[str, str]:
-    return SCENARIOS
+async def get_generator_scenarios(platform: Optional[str] = None) -> Dict[str, str]:
+    if platform == "kaytus":
+        return KAYTUS_SCENARIOS
+    if platform == "gb200":
+        return SCENARIOS
+    return ALL_SCENARIOS
 
 
 @app.post("/api/generator/generate", response_model=GenerateLogResponse)
