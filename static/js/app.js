@@ -838,8 +838,8 @@
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || "Generate gagal");
       state.lastGenerated = data;
-      $("genPreviewBox").textContent = data.combined_preview;
-      $("genPreviewMeta").textContent = `${data.generated_at} • ${Object.keys(data.files).length} file (${data.scenario})`;
+      if ($("genPreviewBox")) $("genPreviewBox").textContent = data.combined_preview;
+      if ($("genPreviewMeta")) $("genPreviewMeta").textContent = `${data.generated_at} • ${Object.keys(data.files).length} file (${data.scenario})`;
       $("downloadGenBtn").disabled = false;
       $("analyzeGeneratedBtn").disabled = false;
       $("attachGenToChatBtn").disabled = false;
@@ -1016,10 +1016,9 @@
         label = `Qwen (${cfg.qwen_model})`;
       } else if (cfg.provider === "qwen_cli" || (cfg.provider === "auto" && cfg.qwen_cli_available)) {
         label = "Qwen Code CLI";
-      } else if (cfg.configured) {
-      if (cfg.provider === "claude" || (!cfg.configured && cfg.claude_configured)) {
+      } else if (cfg.provider === "claude" || (cfg.provider === "auto" && cfg.claude_configured)) {
         label = `Claude (${cfg.claude_model})`;
-      } else if (cfg.provider === "gemini" || (!cfg.qwen_configured && cfg.configured)) {
+      } else if (cfg.configured) {
         label = `Gemini (${cfg.model})`;
       }
       $("aiStatusText").textContent = label;

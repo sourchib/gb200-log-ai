@@ -237,6 +237,8 @@ code {
 .app-sidebar {
   width: 245px;
   flex-shrink: 0;
+  position: relative;
+  z-index: 5;
   background: rgba(9, 15, 28, 0.88);
   border-right: 1px solid var(--border-subtle);
   padding: 16px 12px;
