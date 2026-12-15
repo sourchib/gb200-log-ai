@@ -39,6 +39,10 @@ class Settings(BaseModel):
     qwen_model: str = os.getenv("QWEN_MODEL", "qwen-plus").strip()
     qwen_cli_path: str = os.getenv("QWEN_CLI_PATH", "qwen").strip()
 
+    # Claude (Anthropic) API configuration
+    claude_api_key: str = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    claude_model: str = os.getenv("CLAUDE_MODEL", "claude-3-5-sonnet-latest").strip()
+
     # Gemini API configuration
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash").strip()
@@ -113,6 +117,8 @@ class RuntimeAIConfig:
         self._override_qwen_api_key: Optional[str] = None
         self._override_qwen_base_url: Optional[str] = None
         self._override_qwen_model: Optional[str] = None
+        self._override_claude_api_key: Optional[str] = None
+        self._override_claude_model: Optional[str] = None
 
     def set_config(
         self,
@@ -122,6 +128,8 @@ class RuntimeAIConfig:
         qwen_api_key: Optional[str] = None,
         qwen_base_url: Optional[str] = None,
         qwen_model: Optional[str] = None,
+        claude_api_key: Optional[str] = None,
+        claude_model: Optional[str] = None,
     ) -> None:
         if provider is not None and provider.strip():
             self._override_provider = provider.strip().lower()
@@ -137,6 +145,11 @@ class RuntimeAIConfig:
             self._override_qwen_base_url = qwen_base_url.strip().rstrip("/")
         if qwen_model is not None and qwen_model.strip():
             self._override_qwen_model = qwen_model.strip()
+        if claude_api_key is not None:
+            cleaned_c = claude_api_key.strip()
+            self._override_claude_api_key = cleaned_c if cleaned_c else None
+        if claude_model is not None and claude_model.strip():
+            self._override_claude_model = claude_model.strip()
 
     def clear_override(self) -> None:
         self._override_provider = None
@@ -145,6 +158,8 @@ class RuntimeAIConfig:
         self._override_qwen_api_key = None
         self._override_qwen_base_url = None
         self._override_qwen_model = None
+        self._override_claude_api_key = None
+        self._override_claude_model = None
 
     @property
     def active_provider(self) -> str:
@@ -171,14 +186,23 @@ class RuntimeAIConfig:
         return self._override_qwen_model or settings.qwen_model
 
     @property
+    def active_claude_api_key(self) -> str:
+        return self._override_claude_api_key or settings.claude_api_key
+
+    @property
+    def active_claude_model(self) -> str:
+        return self._override_claude_model or settings.claude_model
+
+    @property
     def source(self) -> str:
         if (
             self._override_provider
             or self._override_api_key
             or self._override_qwen_api_key
+            or self._override_claude_api_key
         ):
             return "ui_config"
-        if settings.qwen_api_key or settings.gemini_api_key:
+        if settings.qwen_api_key or settings.gemini_api_key or settings.claude_api_key:
             return "environment"
         return "local_fallback"
 

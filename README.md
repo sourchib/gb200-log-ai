@@ -23,11 +23,17 @@ Aplikasi ini dirancang khusus untuk pengambilan log universal (`onekeylog`, `nvi
 
 3. **Live Log Generator & Chatbot AI**:
    - Generator log GB200 berbasis timestamp ISO-8601 *live time* lokal untuk `SEL`, `SDR`, `onekeylog`, `nvidia-bug-report`, `NVDebug` (`nvdebug_gb200_bundle`), dan `XID` dengan mode *Auto-Tick*, unduh `.tar.gz`, serta analisa langsung ke AI Triage.
-   - Chatbot AI multi-provider (**Gemini API**, **Qwen API / Ollama Lokal**, **Qwen Code CLI**, dan **Local Fallback** otomatis) dengan dropdown **Konteks Rack** (`#chatRackSelect`) agar jawaban selalu terkunci pada file log rack yang dipilih.
+   - Chatbot AI multi-provider (**Claude API (Anthropic)**, **Gemini API**, **Qwen API / Ollama Lokal**, **Qwen Code CLI**, dan **Local Fallback** otomatis) dengan dropdown **Konteks Rack** (`#chatRackSelect`) agar jawaban selalu terkunci pada file log rack yang dipilih. Konfigurasi API key & model (termasuk `ANTHROPIC_API_KEY` / `CLAUDE_MODEL`) dapat diatur melalui environment atau modal **AI Config** di UI.
 
 4. **Database Ringan (SQLite Saja) & Anti-Disconnect**:
    - Seluruh riwayat hasil diagnosa disimpan otomatis di file SQLite lokal (`data/triage_history.db`) dengan mode WAL (*Write-Ahead Logging*), lengkap dengan tombol **🗑 Hapus** per item dan **🗑 Hapus Semua**.
    - Dilengkapi supervisor [run_forever.py](file:///Users/mmv/Documents/log-analis/run_forever.py) (`--timeout-keep-alive 65` + auto-restart) dan heartbeat UI.
+
+5. **Dukungan Multi-Platform Terpisah (NVIDIA GB200 & KAYTUS Server)**:
+   - **Sidebar & Dashboard Ringkasan**: Navigasi terpisah untuk **NVIDIA GB200 NVL72** dan **KAYTUS Server (NF5468/G7, KR2280V2, KR2290, KR4246)** beserta KPI ringkasan dan ringkasan `GET /api/dashboard/summary`.
+   - **Katalog KAYTUS Terpisah (`app/kaytus_catalog.py`)**: Menggunakan *SNMP Trap Alert Reference Library for KAYTUS Servers V1.0* dan *SNMP Get & Set OID Reference Library for KAYTUS Servers V1.0* (Enterprise OID `1.3.6.1.4.1.37945`, endpoint `GET /api/catalog/kaytus`), terpisah dari `Xid-Catalog.xlsx` milik GB200.
+   - **Take Action SOP KAYTUS (`SOP-STORAGE-SERVER-002`)**: Setiap diagnosa KAYTUS otomatis menyertakan langkah mitigasi SNMP Trap serta panduan **Verifikasi LED Indicator & Escalation Matrix** (Minor → L2, Major/Critical → Aivres/KAYTUS Support).
+   - **Skenario Live Generator KAYTUS**: Termasuk `kaytus_onekeylog_psu_thermal`, `kaytus_pcie_gpu_aer`, `kaytus_memory_ecc`, dan `kaytus_onekeylog_ecc_pcie` (Memory Uncorrectable ECC + PCIe Bus Fatal).
 
 ---
 
@@ -43,6 +49,7 @@ Aplikasi ini dirancang khusus untuk pengambilan log universal (`onekeylog`, `nvi
 ├── docker-compose.yml                   # Orkestrasi Docker + healthcheck
 ├── app/
 │   ├── __init__.py
+│   ├── kaytus_catalog.py                # Katalog SNMP OID & Trap Alert KAYTUS V1.0 + SOP LED/Escalation
 │   ├── config.py                        # Settings, AI runtime config & structured logging
 │   ├── models.py                        # Skema Pydantic
 │   ├── fallback_catalog.py              # Snapshot fallback katalog XID bawaan

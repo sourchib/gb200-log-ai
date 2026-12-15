@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.ai_service import (
+    AVAILABLE_CLAUDE_MODELS,
     AVAILABLE_GEMINI_MODELS,
     AVAILABLE_PROVIDERS,
     AVAILABLE_QWEN_MODELS,
@@ -263,8 +264,9 @@ async def health() -> Dict[str, object]:
 def _build_ai_config_response() -> AIConfigResponse:
     gem_key = runtime_ai_config.active_api_key
     qwen_key = runtime_ai_config.active_qwen_api_key
+    claude_key = runtime_ai_config.active_claude_api_key
     qwen_cli_ok = is_qwen_cli_available()
-    configured = bool(gem_key or qwen_key or qwen_cli_ok)
+    configured = bool(gem_key or qwen_key or claude_key or qwen_cli_ok)
     return AIConfigResponse(
         configured=configured,
         provider=runtime_ai_config.active_provider,
@@ -276,9 +278,13 @@ def _build_ai_config_response() -> AIConfigResponse:
         qwen_base_url=runtime_ai_config.active_qwen_base_url,
         qwen_model=runtime_ai_config.active_qwen_model,
         qwen_masked_key=_mask_key(qwen_key),
+        claude_configured=bool(claude_key),
+        claude_model=runtime_ai_config.active_claude_model,
+        claude_masked_key=_mask_key(claude_key),
         available_providers=AVAILABLE_PROVIDERS,
         available_models=AVAILABLE_GEMINI_MODELS,
         available_qwen_models=AVAILABLE_QWEN_MODELS,
+        available_claude_models=AVAILABLE_CLAUDE_MODELS,
     )
 
 
@@ -299,6 +305,8 @@ async def update_ai_config(req: AIConfigRequest) -> AIConfigResponse:
             qwen_api_key=req.qwen_api_key,
             qwen_base_url=req.qwen_base_url,
             qwen_model=req.qwen_model,
+            claude_api_key=req.claude_api_key,
+            claude_model=req.claude_model,
         )
     logger.info(
         f"AI config updated: provider={runtime_ai_config.active_provider}, "

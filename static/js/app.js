@@ -1017,6 +1017,9 @@
       } else if (cfg.provider === "qwen_cli" || (cfg.provider === "auto" && cfg.qwen_cli_available)) {
         label = "Qwen Code CLI";
       } else if (cfg.configured) {
+      if (cfg.provider === "claude" || (!cfg.configured && cfg.claude_configured)) {
+        label = `Claude (${cfg.claude_model})`;
+      } else if (cfg.provider === "gemini" || (!cfg.qwen_configured && cfg.configured)) {
         label = `Gemini (${cfg.model})`;
       }
       $("aiStatusText").textContent = label;
@@ -1026,6 +1029,7 @@
       $("cfgQwenBaseUrlInput").value = cfg.qwen_base_url || "";
       $("cfgQwenModelSelect").value = cfg.qwen_model || "qwen-plus";
       $("cfgModelSelect").value = cfg.model;
+      if ($("cfgClaudeModelSelect")) $("cfgClaudeModelSelect").value = cfg.claude_model || "claude-3-5-sonnet-latest";
       $("chatModeBadge").textContent = cfg.configured ? label.toUpperCase() : "LOCAL FALLBACK";
     } catch (_) {}
   }
@@ -1044,14 +1048,17 @@
   $("saveAiConfigBtn").addEventListener("click", async () => {
     const key = $("cfgApiKeyInput").value.trim();
     const qwenKey = $("cfgQwenKeyInput").value.trim();
+    const claudeKey = $("cfgClaudeKeyInput") ? $("cfgClaudeKeyInput").value.trim() : "";
     const payload = {
       provider: $("cfgProviderSelect").value,
       model: $("cfgModelSelect").value,
       qwen_base_url: $("cfgQwenBaseUrlInput").value.trim() || null,
       qwen_model: $("cfgQwenModelSelect").value,
+      claude_model: $("cfgClaudeModelSelect") ? $("cfgClaudeModelSelect").value : null,
     };
     if (key) payload.api_key = key;
     if (qwenKey) payload.qwen_api_key = qwenKey;
+    if (claudeKey) payload.claude_api_key = claudeKey;
     const resp = await fetch("/api/config/ai", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1060,6 +1067,7 @@
     if (resp.ok) {
       $("cfgApiKeyInput").value = "";
       $("cfgQwenKeyInput").value = "";
+      if ($("cfgClaudeKeyInput")) $("cfgClaudeKeyInput").value = "";
       await refreshAiConfig();
       $("aiConfigModal").hidden = true;
       showToast("Konfigurasi AI Provider diperbarui.", "success");

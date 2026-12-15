@@ -211,6 +211,8 @@ class AIConfigRequest(BaseModel):
     qwen_api_key: Optional[str] = None
     qwen_base_url: Optional[str] = None
     qwen_model: Optional[str] = None
+    claude_api_key: Optional[str] = None
+    claude_model: Optional[str] = None
     clear_override: bool = False
 
 
@@ -225,6 +227,10 @@ class AIConfigResponse(BaseModel):
     qwen_base_url: str = ""
     qwen_model: str = "qwen-plus"
     qwen_masked_key: str = ""
+    claude_configured: bool = False
+    claude_model: str = "claude-3-5-sonnet-latest"
+    claude_masked_key: str = ""
     available_providers: List[str] = Field(default_factory=list)
     available_models: List[str] = Field(default_factory=list)
     available_qwen_models: List[str] = Field(default_factory=list)
+    available_claude_models: List[str] = Field(default_factory=list)

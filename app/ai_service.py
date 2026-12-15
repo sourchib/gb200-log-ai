@@ -41,7 +41,55 @@ AVAILABLE_QWEN_MODELS = [
     "qwen2.5-72b-instruct",
 ]
 
-AVAILABLE_PROVIDERS = ["auto", "qwen_api", "qwen_cli", "gemini"]
+AVAILABLE_CLAUDE_MODELS = [
+    "claude-3-5-sonnet-latest",
+    "claude-3-7-sonnet-latest",
+    "claude-3-5-haiku-latest",
+    "claude-3-opus-latest",
+]
+
+AVAILABLE_PROVIDERS = ["auto", "qwen_api", "qwen_cli", "gemini", "claude"]
+
+
+async def _call_claude_api(
+    prompt: str,
+    system_instruction: Optional[str] = None,
+    temperature: float = 0.2,
+) -> Optional[Tuple[str, str]]:
+    """Call Anthropic Claude Messages API. Returns (text, model) or None on failure."""
+    api_key = runtime_ai_config.active_claude_api_key
+    if not api_key:
+        return None
+    model = runtime_ai_config.active_claude_model
+    url = "https://api.anthropic.com/v1/messages"
+    headers = {
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+    }
+    payload: Dict[str, Any] = {
+        "model": model,
+        "max_tokens": 1200,
+        "temperature": temperature,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if system_instruction:
+        payload["system"] = system_instruction
+
+    try:
+        async with httpx.AsyncClient(timeout=settings.gemini_timeout_sec) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code != 200:
+                logger.warning("Claude API returned status %s; falling back.", resp.status_code)
+                return None
+            data = resp.json()
+            blocks = data.get("content") or []
+            texts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
+            text = "\n".join(t for t in texts if t).strip()
+            return (text, model) if text else None
+    except Exception as exc:
+        logger.warning("Claude API unreachable (%s); falling back.", exc)
+        return None
 
 
 def is_qwen_cli_available() -> bool:
@@ -234,6 +282,10 @@ async def _call_ai_provider(
         res = await _call_gemini(system_instruction, user_prompt, temperature, json_mode, timeout_sec)
         return (res[0], "gemini_api", res[1]) if res else None
 
+    if provider == "claude":
+        res = await _call_claude_api(user_prompt, system_instruction, temperature)
+        return (res[0], "claude_api", res[1]) if res else None
+
     # auto: Qwen API -> Qwen CLI -> Gemini API
     if runtime_ai_config.active_qwen_api_key or any(
         h in runtime_ai_config.active_qwen_base_url.lower() for h in ("localhost", "127.0.0.1")
@@ -251,6 +303,11 @@ async def _call_ai_provider(
         res = await _call_gemini(system_instruction, user_prompt, temperature, json_mode, timeout_sec)
         if res:
             return res[0], "gemini_api", res[1]
+
+    if runtime_ai_config.active_claude_api_key:
+        res = await _call_claude_api(user_prompt, system_instruction, temperature)
+        if res:
+            return res[0], "claude_api", res[1]
 
     return None
 
